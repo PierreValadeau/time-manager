@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   anomalyThresholdHours,
   appTimezone,
+  frontendUrl,
   lateToleranceMinutes,
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
@@ -135,5 +136,27 @@ describe('weeklyReferenceMinutes', () => {
   it.each(['abc', '0', '-35', '169', '35.33', ' ', '3.5e1'])('throws on an invalid value (%s)', (value) => {
     vi.stubEnv('WEEKLY_REFERENCE_HOURS', value);
     expect(() => weeklyReferenceMinutes()).toThrow('WEEKLY_REFERENCE_HOURS');
+  });
+});
+
+describe('frontendUrl', () => {
+  it('reads FRONTEND_URL', () => {
+    vi.stubEnv('FRONTEND_URL', 'http://front.test');
+    expect(frontendUrl()).toBe('http://front.test');
+  });
+
+  // The links append /reset-password: a trailing slash would give //reset-password
+  it('strips the trailing slashes', () => {
+    vi.stubEnv('FRONTEND_URL', 'http://front.test//');
+    expect(frontendUrl()).toBe('http://front.test');
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['not a URL', 'not a url'],
+  ])('throws when the variable is %s', (_label, value) => {
+    vi.stubEnv('FRONTEND_URL', value);
+    expect(() => frontendUrl()).toThrow('FRONTEND_URL');
   });
 });

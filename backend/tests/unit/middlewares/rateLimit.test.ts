@@ -8,6 +8,7 @@ import {
   authLimiter,
   CHANGE_PASSWORD_LIMIT,
   changePasswordLimiter,
+  forgotPasswordLimiter,
   USER_LIMIT_PER_MINUTE,
   userLimiter,
 } from '../../../src/middlewares/rateLimit';
@@ -37,6 +38,10 @@ const buildApp = () => {
   // Every attempt fails like a wrong current password
   app.put('/password', changePasswordLimiter, (_req, _res, next) => {
     next(new AppError(401, 'UNAUTHENTICATED', 'Mot de passe actuel incorrect'));
+  });
+
+  app.post('/forgot', forgotPasswordLimiter, (_req, res) => {
+    res.sendStatus(202);
   });
 
   app.use(errorHandler);
@@ -158,5 +163,26 @@ describe('changePasswordLimiter', () => {
     expect((await putPassword('alice')).status).toBe(429);
     // The rest of the app stays usable
     expect((await get('alice')).status).toBe(200);
+  });
+});
+
+describe('forgotPasswordLimiter', () => {
+  // A single test: both limiters count per IP and cannot be reset between tests from here
+  it('counts its own 5 attempts per 15 minutes, separately from authLimiter', async () => {
+    // Login blocked first: a shared counter would refuse "forgot password" right away
+    let login = 0;
+    for (let i = 0; i < 6; i++) {
+      login = (await fetch(`${baseUrl}/login`, { method: 'POST' })).status;
+    }
+    expect(login).toBe(429);
+
+    for (let i = 0; i < 5; i++) {
+      expect((await fetch(`${baseUrl}/forgot`, { method: 'POST' })).status).toBe(202);
+    }
+
+    const res = await fetch(`${baseUrl}/forgot`, { method: 'POST' });
+    expect(res.status).toBe(429);
+    expect((await res.json()).error.code).toBe('RATE_LIMITED');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
   });
 });
