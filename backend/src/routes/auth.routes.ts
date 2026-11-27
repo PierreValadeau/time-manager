@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { authenticate } from '../middlewares/auth';
-import { authLimiter, userLimiter, changePasswordLimiter } from '../middlewares/rateLimit';
+import { authLimiter, userLimiter, changePasswordLimiter, forgotPasswordLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
-import { changePasswordSchema, loginSchema } from '../schemas/auth.schema';
-import { changePasswordHandler, loginHandler, logoutHandler, meHandler, refreshHandler } from '../controllers/auth.controller';
+import { changePasswordSchema, forgotPasswordSchema, loginSchema } from '../schemas/auth.schema';
+import { changePasswordHandler, forgotPasswordHandler, loginHandler, logoutHandler, meHandler, refreshHandler } from '../controllers/auth.controller';
 
 const router = Router();
 
@@ -20,5 +20,6 @@ router.get('/me', authenticate, userLimiter, meHandler);
 
 router.put('/password', authenticate, userLimiter, changePasswordLimiter, validate({ body: changePasswordSchema }), changePasswordHandler);
 
+router.post('/password/forgot', forgotPasswordLimiter, validate({ body: forgotPasswordSchema }), forgotPasswordHandler);
 
 export default router;
