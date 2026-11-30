@@ -18,7 +18,7 @@ describe('ProgressMeter', () => {
     expect(bar).toHaveAttribute('aria-valuemax', '420');
     expect(bar).toHaveAttribute('aria-valuenow', '312');
     expect(bar).toHaveAttribute('aria-valuetext', '5h12 sur 7h00');
-    expect(bar).toHaveAccessibleDescription('Encore 1h48 pour atteindre l’objectif');
+    expect(bar).toHaveAccessibleDescription("Encore 1h48 pour atteindre l'objectif");
     expect(fill(bar).style.width).toBe(`${(312 / 420) * 100}%`);
     await expectNoA11yViolations(container);
   });
@@ -30,7 +30,7 @@ describe('ProgressMeter', () => {
     expect(fill(bar).style.width).toBe('100%');
     expect(bar).toHaveAttribute('aria-valuenow', '420');
     expect(bar).toHaveAttribute('aria-valuetext', '7h45 sur 7h00');
-    expect(screen.getByText('+0h45 au-delà de l’objectif')).toBeInTheDocument();
+    expect(screen.getByText("+0h45 au-delà de l'objectif")).toBeInTheDocument();
   });
 
   it('says when the goal is reached exactly', () => {
