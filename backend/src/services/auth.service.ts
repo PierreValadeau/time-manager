@@ -29,8 +29,12 @@ async function revokeAllRefreshTokens(userId: string, db: Prisma.TransactionClie
 const invalidCredentials = () => 
     new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect'); 
 
+// 400, not 401: on a 401 the front refreshes the session and replays, so each attempt would count twice in changePasswordLimiter
 const wrongCurrentPassword = () =>
-    new AppError(401, 'UNAUTHENTICATED', 'Mot de passe actuel incorrect');
+    new AppError(400, 'VALIDATION_ERROR', 'Mot de passe actuel incorrect', [{ field: 'currentPassword', issue: 'incorrect' }]);
+
+const noPasswordSet = () =>
+    new AppError(400, 'VALIDATION_ERROR', "Ce compte n'a pas encore de mot de passe : utilisez « Mot de passe oublié » pour en définir un", [ { field: 'currentPassword', issue: 'not_set' }]);
 
 const invalidSession = () => 
     new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
@@ -137,8 +141,8 @@ export async function changePassword(userId: string, { currentPassword, newPassw
 
     if (!user || user.deletedAt) throw invalidSession();
 
-    // Accounts without password hash (Microsoft-only)
-    if (!user.passwordHash) throw wrongCurrentPassword();
+    // Accounts without password hash (Microsoft-only) and creation link that has never been used
+    if (!user.passwordHash) throw noPasswordSet();
 
     if (!(await verifyPassword(currentPassword, user.passwordHash))) throw wrongCurrentPassword();
 
