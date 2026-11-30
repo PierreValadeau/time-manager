@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import { periodKey, summarizeSessions, type ClockSession } from './hours.service';
+import { periodKey, sessionStatus, summarizeSessions, type ClockSession } from './hours.service';
 
 export type PunctualityOptions = {
   timezone: string;
@@ -38,9 +38,15 @@ export type WeekOvertime = {
   overtimeMinutes: number;
 };
 
+export type SkippedWeek = {
+  week: string;
+  reason: 'open' | 'anomaly';
+};
+
 export type Overtime = {
   overtimeMinutes: number | null;
   weeks: WeekOvertime[];
+  skipped: SkippedWeek[];
 };
 
 // One decimal, null when no day was worked
@@ -97,17 +103,30 @@ export function completeWeeks(from: string, to: string, timezone: string, endedB
   return weeks;
 }
 
-// Only complete, finished weeks without an open session
+// Complete, finished weeks only; a week with an open or anomaly session has an unreliable total
 export function computeOvertime(sessions: ClockSession[], options: OvertimeOptions): Overtime {
   const { from, to, timezone, now, anomalyThresholdHours, weeklyReferenceMinutes } = options;
   const weeks = completeWeeks(from, to, timezone, now);
   const summary = summarizeSessions(sessions, { groupBy: 'week', timezone, now, anomalyThresholdHours });
   const byWeek = new Map(summary.periods.map((p) => [p.period, p]));
+  const anomalyWeeks = new Set(
+    sessions
+      .filter((s) => sessionStatus(s, now, anomalyThresholdHours) === 'anomaly')
+      .map((s) => periodKey(s.clockIn, 'week', timezone))
+  );
 
   const counted: WeekOvertime[] = [];
+  const skipped: SkippedWeek[] = [];
   for (const week of weeks) {
     const period = byWeek.get(week);
-    if (period?.status === 'open') continue;
+    if (anomalyWeeks.has(week)) {
+      skipped.push({ week, reason: 'anomaly' });
+      continue;
+    }
+    if (period?.status === 'open') {
+      skipped.push({ week, reason: 'open' });
+      continue;
+    }
     const workedMinutes = period?.workedMinutes ?? 0;
     const overtimeMinutes = Math.max(0, workedMinutes - weeklyReferenceMinutes);
     counted.push({ week, workedMinutes, overtimeMinutes });
@@ -116,6 +135,7 @@ export function computeOvertime(sessions: ClockSession[], options: OvertimeOptio
   return {
     overtimeMinutes: counted.length ? counted.reduce((sum, w) => sum + w.overtimeMinutes, 0) : null,
     weeks: counted,
+    skipped,
   };
 }
 

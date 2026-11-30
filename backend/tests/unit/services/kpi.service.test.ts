@@ -277,6 +277,7 @@ describe('computeOvertime', () => {
         { week: '2026-W42', workedMinutes: 0, overtimeMinutes: 0 },
         { week: '2026-W43', workedMinutes: 0, overtimeMinutes: 0 },
       ],
+      skipped: [],
     });
   });
 
@@ -308,7 +309,7 @@ describe('computeOvertime', () => {
   it('returns null when the period holds no complete week', () => {
     const sessions = days(['2026-10-01', '2026-10-02'], 720);
     const result = computeOvertime(sessions, overtimeOptions({ to: '2026-10-04' }));
-    expect(result).toEqual({ overtimeMinutes: null, weeks: [] });
+    expect(result).toEqual({ overtimeMinutes: null, weeks: [], skipped: [] });
   });
 
   it('leaves out the current week, not finished yet', () => {
@@ -317,17 +318,18 @@ describe('computeOvertime', () => {
       [worked('2026-11-02T07:00:00Z', 720)],
       overtimeOptions({ from: '2026-11-02', to: '2026-11-08' }),
     );
-    expect(result).toEqual({ overtimeMinutes: null, weeks: [] });
+    expect(result).toEqual({ overtimeMinutes: null, weeks: [], skipped: [] });
   });
 
-  it('counts a finished week whose open session became an anomaly', () => {
-    // Open since Sunday 22:00, now Tuesday 13 October 14:00 in Paris: 40 h, left out like any anomaly
+  it('skips a finished week whose open session became an anomaly', () => {
+    // Open since Sunday 22:00, now Tuesday 13 October 14:00 in Paris: 40 h, a forgotten clock-out
     const now = new Date('2026-10-13T12:00:00Z');
     const sessions = [...days(W41, 480), session('2026-10-11T20:00:00Z', null)];
     const result = computeOvertime(sessions, overtimeOptions({ from: '2026-10-05', to: '2026-10-11', now }));
     expect(result).toEqual({
-      overtimeMinutes: 300,
-      weeks: [{ week: '2026-W41', workedMinutes: 2400, overtimeMinutes: 300 }],
+      overtimeMinutes: null,
+      weeks: [],
+      skipped: [{ week: '2026-W41', reason: 'anomaly' }],
     });
   });
 
@@ -336,16 +338,34 @@ describe('computeOvertime', () => {
     const now = new Date('2026-10-11T23:00:00Z');
     const sessions = [...days(W41, 480), session('2026-10-11T20:00:00Z', null)];
     const result = computeOvertime(sessions, overtimeOptions({ from: '2026-10-05', to: '2026-10-11', now }));
-    expect(result).toEqual({ overtimeMinutes: null, weeks: [] });
+    expect(result).toEqual({
+      overtimeMinutes: null,
+      weeks: [],
+      skipped: [{ week: '2026-W41', reason: 'open' }],
+    });
   });
 
-  it('leaves anomaly sessions out', () => {
+  it('skips a week holding a closed anomaly session, until a manager corrects it', () => {
+    // 4 × 10 h, then Friday forgotten: 24 h. 40 h would look like 5 h of reliable overtime
     const sessions = [
-      ...days(W41, 420),
-      session('2026-10-10T07:00:00Z', '2026-10-11T07:00:00Z'), // forgotten on Saturday, 24 h
+      ...days(W41.slice(0, 4), 600),
+      session('2026-10-09T07:00:00Z', '2026-10-10T07:00:00Z'),
+      ...days(W42, 480),
     ];
-    const result = computeOvertime(sessions, overtimeOptions());
-    expect(result.weeks[0]).toEqual({ week: '2026-W41', workedMinutes: 2100, overtimeMinutes: 0 });
+    const result = computeOvertime(sessions, overtimeOptions({ to: '2026-10-18' }));
+    expect(result).toEqual({
+      overtimeMinutes: 300,
+      weeks: [{ week: '2026-W42', workedMinutes: 2400, overtimeMinutes: 300 }],
+      skipped: [{ week: '2026-W41', reason: 'anomaly' }],
+    });
+  });
+
+  it('counts the week again once the anomaly is corrected', () => {
+    const corrected = { ...session('2026-10-09T07:00:00Z', '2026-10-10T07:00:00Z'), correctedById: 'manager-1' };
+    const sessions = [...days(W41.slice(0, 4), 600), corrected];
+    const result = computeOvertime(sessions, overtimeOptions({ from: '2026-10-05', to: '2026-10-11' }));
+    expect(result.skipped).toEqual([]);
+    expect(result.weeks).toHaveLength(1);
   });
 
   it('keeps a Sunday-night session in its clock-in week', () => {
@@ -369,6 +389,7 @@ describe('computeOvertime', () => {
     expect(result).toEqual({
       overtimeMinutes: 420,
       weeks: [{ week: '2026-W43', workedMinutes: 2520, overtimeMinutes: 420 }],
+      skipped: [],
     });
   });
 
@@ -381,6 +402,7 @@ describe('computeOvertime', () => {
     expect(result).toEqual({
       overtimeMinutes: 360,
       weeks: [{ week: '2026-W13', workedMinutes: 2460, overtimeMinutes: 360 }],
+      skipped: [],
     });
   });
 
@@ -388,6 +410,7 @@ describe('computeOvertime', () => {
     expect(computeOvertime([], overtimeOptions({ from: '2026-10-05', to: '2026-10-11' }))).toEqual({
       overtimeMinutes: 0,
       weeks: [{ week: '2026-W41', workedMinutes: 0, overtimeMinutes: 0 }],
+      skipped: [],
     });
   });
 
