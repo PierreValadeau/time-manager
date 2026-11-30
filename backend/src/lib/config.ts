@@ -44,6 +44,15 @@ export function lateToleranceMinutes(): number {
   return minutes;
 }
 
+// Start plus tolerance must stay before midnight, or every arrival is on time
+export function punctualityDeadlineMinutes(): number {
+  const deadline = workdayStartMinutes() + lateToleranceMinutes();
+  if (deadline >= 24 * 60) {
+    throw new Error('WORKDAY_START plus LATE_TOLERANCE_MINUTES must stay before midnight');
+  }
+  return deadline;
+}
+
 // Weekly reference duration, read in hours and returned in minutes
 export function weeklyReferenceMinutes(): number {
   const raw = process.env.WEEKLY_REFERENCE_HOURS;

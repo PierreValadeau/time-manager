@@ -3,6 +3,7 @@ import {
   anomalyThresholdHours,
   appTimezone,
   lateToleranceMinutes,
+  punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
   workdayStartMinutes,
 } from '../../../src/lib/config';
@@ -93,6 +94,26 @@ describe('lateToleranceMinutes', () => {
   it.each(['abc', '-1', '2.5', ' ', '1e1', '1440'])('throws on an invalid value (%s)', (value) => {
     vi.stubEnv('LATE_TOLERANCE_MINUTES', value);
     expect(() => lateToleranceMinutes()).toThrow('LATE_TOLERANCE_MINUTES');
+  });
+});
+
+describe('punctualityDeadlineMinutes', () => {
+  it('adds the tolerance to the start, 09:05 by default', () => {
+    vi.stubEnv('WORKDAY_START', undefined);
+    vi.stubEnv('LATE_TOLERANCE_MINUTES', undefined);
+    expect(punctualityDeadlineMinutes()).toBe(545);
+  });
+
+  it('accepts a deadline at 23:59', () => {
+    vi.stubEnv('WORKDAY_START', '20:00');
+    vi.stubEnv('LATE_TOLERANCE_MINUTES', '239');
+    expect(punctualityDeadlineMinutes()).toBe(1439);
+  });
+
+  it('throws when start plus tolerance reaches midnight', () => {
+    vi.stubEnv('WORKDAY_START', '20:00');
+    vi.stubEnv('LATE_TOLERANCE_MINUTES', '600');
+    expect(() => punctualityDeadlineMinutes()).toThrow('before midnight');
   });
 });
 
