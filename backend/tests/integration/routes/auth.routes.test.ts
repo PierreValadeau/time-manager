@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import { verifyPassword } from '../../../src/lib/password';
 import { verifyAccessToken, signAccessToken } from '../../../src/lib/jwt';
 import { hashToken } from '../../../src/lib/token';
-import { authLimiter } from '../../../src/middlewares/rateLimit';
+import { authLimiter, changePasswordLimiter } from '../../../src/middlewares/rateLimit';
 
 // Integration test: the real app over HTTP, with only the database and bcrypt mocked
 vi.mock('../../../src/lib/prisma', () => {
@@ -24,11 +24,13 @@ vi.mock('../../../src/lib/password', () => ({
   verifyPassword: vi.fn(),
 }));
 
-// Only authLimiter is bypassed: it would block this file after 5 logins. It is tested in rateLimit.test.ts.
-// A spy, so the tests can check which routes go through it
+// authLimiter and changePasswordLimiter are bypassed: they would block this file after 5 logins or
+// 5 password changes. They are tested in rateLimit.test.ts.
+// Spies, so the tests can check which routes go through them
 vi.mock('../../../src/middlewares/rateLimit', async importOriginal => ({
   ...(await importOriginal<typeof import('../../../src/middlewares/rateLimit')>()),
   authLimiter: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+  changePasswordLimiter: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
 }));
 
 
@@ -390,6 +392,12 @@ describe('PUT /api/v1/auth/password', () => {
       expect(findUniqueMock).not.toHaveBeenCalled();
     });
 
+    it('does not count a request without a session: changePasswordLimiter is after authenticate', async () => {
+      const res = await putPassword(change);
+      expect(res.status).toBe(401);
+      expect(changePasswordLimiter).not.toHaveBeenCalled();
+    });
+
     it('answers 401, not 400, without a session and with an invalid body', async () => {
       const res = await putPassword({ newPassword: 'short' });
       expect(res.status).toBe(401);
@@ -445,6 +453,11 @@ describe('PUT /api/v1/auth/password', () => {
     it('does not go through authLimiter, shared with login and keyed by IP', async () => {
       await putPassword(change, session);
       expect(authLimiter).not.toHaveBeenCalled();
+    });
+
+    it('goes through changePasswordLimiter, against brute force of the current password', async () => {
+      await putPassword(change, session);
+      expect(changePasswordLimiter).toHaveBeenCalledOnce();
     });
   });
 });
