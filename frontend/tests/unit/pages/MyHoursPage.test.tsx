@@ -13,8 +13,6 @@ import type { HoursSummary, PeriodSummary } from '../../../src/lib/summary';
 import MyHoursPage from '../../../src/pages/MyHoursPage';
 import { expectNoA11yViolations } from '../components/ui/axe';
 
-process.env.TZ = 'Europe/Paris';
-
 const user = (role: Role): User => ({ id: 'u1', firstName: 'Léa', lastName: 'Martin', email: 'lea@trinity.market', role });
 
 const json = (status: number, body: unknown) =>

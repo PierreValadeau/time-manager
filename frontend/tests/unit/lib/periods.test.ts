@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { daysBetween, isPeriodPreset, lastDays, parseDay, rangeFor, weekRange } from '../../../src/lib/periods';
 
-// The app assumes a browser in Europe/Paris; the DST cases are only meaningful there
-process.env.TZ = 'Europe/Paris';
-
+// DST cases, in Europe/Paris (see tests/setup.ts)
 const at = (day: string, hours = 12) => {
   const date = parseDay(day);
   date.setHours(hours);
