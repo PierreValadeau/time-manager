@@ -19,3 +19,11 @@ describe('navItemsFor', () => {
     expect(paths(navItemsFor(role, items))).toEqual(['/', '/utilisateurs']);
   });
 });
+
+describe('NAV_ITEMS', () => {
+  it('shows "Mes heures" to the roles that clock, not to the admin', () => {
+    expect(paths(navItemsFor('employee'))).toContain('/mes-heures');
+    expect(paths(navItemsFor('manager'))).toContain('/mes-heures');
+    expect(paths(navItemsFor('admin'))).not.toContain('/mes-heures');
+  });
+});

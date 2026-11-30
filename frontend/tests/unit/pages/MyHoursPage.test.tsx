@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import AuthProvider from '../../../src/auth/AuthProvider';
+import { CLOCKING_ROLES, type Role, type User } from '../../../src/auth/auth-context';
+import { RequireAuth, RequireRole } from '../../../src/auth/guards';
+import Layout from '../../../src/components/Layout';
+import type { RouteHandle } from '../../../src/lib/page-title';
+import { queryClient } from '../../../src/lib/queryClient';
+import type { HoursSummary, PeriodSummary } from '../../../src/lib/summary';
+import MyHoursPage from '../../../src/pages/MyHoursPage';
+import { expectNoA11yViolations } from '../components/ui/axe';
+
+const user = (role: Role): User => ({ id: 'u1', firstName: 'Léa', lastName: 'Martin', email: 'lea@trinity.market', role });
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const apiError = (status: number, code: string) => json(status, { error: { code, message: code } });
+
+// Local time on a given day, as the API sends it
+const at = (day: string, hours: number, minutes: number) => {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year, month - 1, date, hours, minutes).toISOString();
+};
+
+const period = (day: string, overrides: Partial<PeriodSummary> = {}): PeriodSummary => ({
+  period: day,
+  workedMinutes: 374,
+  firstClockIn: at(day, 8, 47),
+  lastClockOut: at(day, 16, 0),
+  sessions: 2,
+  status: 'closed',
+  ...overrides,
+});
+
+// Wednesday 18 November 2026, 15:00: this week runs from the 16th to the 22nd
+const NOW = new Date(2026, 10, 18, 15, 0);
+
+let role: Role;
+let periods: PeriodSummary[];
+let anomalies: number;
+let summaryResponse: (from: string, to: string) => Response | Promise<Response>;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+const summaryCalls = () =>
+  fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/users/me/clocks/summary'));
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  // jsdom has no layout: the Table only needs the observer to exist
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  role = 'employee';
+  anomalies = 0;
+  periods = [
+    period('2026-11-16'),
+    period('2026-11-17', { workedMinutes: 465, sessions: 1, firstClockIn: at('2026-11-17', 8, 30), lastClockOut: at('2026-11-17', 16, 15) }),
+    period('2026-11-18', { workedMinutes: 312, sessions: 2, lastClockOut: at('2026-11-18', 12, 30), status: 'open' }),
+  ];
+  summaryResponse = (from, to) => {
+    const inRange = periods.filter((p) => p.period >= from && p.period <= to);
+    const summary: HoursSummary = {
+      from,
+      to,
+      totalMinutes: inRange.reduce((sum, p) => sum + p.workedMinutes, 0),
+      periods: inRange,
+    };
+    return json(200, summary);
+  };
+  fetchMock = vi.fn(async (url: string) => {
+    if (url.endsWith('/auth/me')) return json(200, user(role));
+    if (url.includes('/users/me/clocks/summary?')) {
+      const params = new URL(url, 'http://localhost').searchParams;
+      return summaryResponse(params.get('from')!, params.get('to')!);
+    }
+    if (url.includes('/users/me/clocks?status=anomaly')) {
+      return json(200, { data: [], meta: { page: 1, limit: 1, total: anomalies } });
+    }
+    return apiError(404, 'NOT_FOUND');
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  queryClient.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function renderPage(path = '/mes-heures') {
+  const router = createMemoryRouter(
+    [
+      {
+        element: <RequireAuth />,
+        children: [
+          {
+            element: <Layout />,
+            children: [
+              {
+                element: <RequireRole roles={CLOCKING_ROLES} />,
+                children: [
+                  { path: 'mes-heures', element: <MyHoursPage />, handle: { title: 'Mes heures' } satisfies RouteHandle },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+const table = () => screen.findByRole('table', { name: /Détail par jour/ });
+const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell) => cell.textContent);
+
+describe('MyHoursPage', () => {
+  it('shows the page title and loads the week with a single summary call', async () => {
+    renderPage();
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Mes heures' })).toBeInTheDocument();
+    expect(screen.getByText('Chargement de votre progression…')).toBeInTheDocument();
+    await table();
+    expect(summaryCalls()).toEqual(['/api/v1/users/me/clocks/summary?from=2026-11-16&to=2026-11-22&groupBy=day']);
+  });
+
+  it('shows today and this week against their goals', async () => {
+    renderPage();
+
+    const today = await screen.findByRole('progressbar', { name: 'Aujourd’hui' });
+    expect(today).toHaveAttribute('aria-valuetext', '5h12 sur 7h00');
+    // 374 + 465 + 312 minutes
+    expect(screen.getByRole('progressbar', { name: 'Cette semaine' })).toHaveAttribute('aria-valuetext', '19h11 sur 35h00');
+  });
+
+  it('draws the chart with its text alternative and the table of days', async () => {
+    renderPage();
+
+    const figure = await screen.findByRole('figure', { name: 'Heures par jour, cette semaine' });
+    expect(within(figure).getAllByTestId('bar')).toHaveLength(7);
+    expect(figure.querySelector('figcaption')).toHaveTextContent(
+      'Total 19h11 sur 3 jours travaillés, objectif 7h00 par jour, 1 jour au-dessus.',
+    );
+
+    // Days to come are left out of the table
+    const rows = within(await table()).getAllByRole('row').slice(1);
+    expect(rows.map(cells)).toEqual([
+      ['lun. 16 nov.', '08:47', '16:00', '0h59', '6h14', '-'],
+      ['mar. 17 nov.', '08:30', '16:15', '-', '7h45', '-'],
+      ['mer. 18 nov.', '08:47', 'En cours', '-', '5h12', 'En cours'],
+    ]);
+    // The layout renders both navigations in jsdom (no CSS hides one): audit the page content
+    await expectNoA11yViolations(screen.getByRole('main'));
+  });
+
+  it('loads the chosen period, keeps it in the URL and goes back with the history', async () => {
+    const router = renderPage();
+    await table();
+
+    const group = screen.getByRole('group', { name: 'Période' });
+    expect(within(group).getByRole('radio', { name: 'Cette semaine' })).toBeChecked();
+    await userEvent.click(within(group).getByRole('radio', { name: 'Semaine dernière' }));
+
+    await waitFor(() => expect(summaryCalls()).toContain('/api/v1/users/me/clocks/summary?from=2026-11-09&to=2026-11-15&groupBy=day'));
+    expect(router.state.location.search).toBe('?periode=last-week');
+    expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
+
+    await userEvent.click(within(group).getByRole('radio', { name: 'Ce mois-ci' }));
+    await waitFor(() => expect(summaryCalls()).toContain('/api/v1/users/me/clocks/summary?from=2026-11-01&to=2026-11-30&groupBy=day'));
+    const figure = await screen.findByRole('figure', { name: 'Heures par jour, ce mois-ci' });
+    expect(within(figure).getAllByTestId('bar')).toHaveLength(30);
+
+    await router.navigate(-1);
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Semaine dernière' })).toBeChecked());
+  });
+
+  it('reads the period from the URL', async () => {
+    renderPage('/mes-heures?periode=last-30-days');
+    expect(await screen.findByRole('radio', { name: '30 derniers jours' })).toBeChecked();
+    await waitFor(() => expect(summaryCalls()).toContain('/api/v1/users/me/clocks/summary?from=2026-10-20&to=2026-11-18&groupBy=day'));
+  });
+
+  it('falls back to this week on an unknown period', async () => {
+    renderPage('/mes-heures?periode=forever');
+    expect(await screen.findByRole('radio', { name: 'Cette semaine' })).toBeChecked();
+  });
+
+  it('keeps the previous period on screen, flagged busy, while the next one loads', async () => {
+    renderPage();
+    await table();
+    let resolve!: (response: Response) => void;
+    summaryResponse = () => new Promise((r) => (resolve = r));
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Semaine dernière' }));
+
+    const figure = screen.getByRole('figure');
+    await waitFor(() => expect(figure.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true'));
+    resolve(json(200, { from: '2026-11-09', to: '2026-11-15', totalMinutes: 0, periods: [] }));
+    expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
+    expect(screen.queryByRole('figure')).not.toBeInTheDocument();
+  });
+
+  it('says when nothing was clocked', async () => {
+    periods = [];
+    renderPage();
+
+    expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
+    expect(await screen.findByRole('progressbar', { name: 'Aujourd’hui' })).toHaveAttribute('aria-valuetext', '0h00 sur 7h00');
+    expect(screen.queryByRole('figure')).not.toBeInTheDocument();
+  });
+
+  it('explains a loading error and retries', async () => {
+    summaryResponse = () => apiError(403, 'FORBIDDEN');
+    renderPage();
+
+    expect(await screen.findByText('Impossible de charger votre progression.')).toBeInTheDocument();
+    expect(screen.getByText('Impossible de charger vos heures sur cette période.')).toBeInTheDocument();
+
+    summaryResponse = () => json(200, { from: '', to: '', totalMinutes: 0, periods: [] });
+    await userEvent.click(screen.getAllByRole('button', { name: 'Réessayer' })[0]);
+    expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
+  });
+
+  it('warns about the sessions left out because of a forgotten clock-out', async () => {
+    anomalies = 2;
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        '2 sessions sans départ pointé sur les 90 derniers jours, non comptées. Votre manager doit les corriger.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('counts the anomalies of the last 90 days only, whatever the period shown', async () => {
+    renderPage('/mes-heures?periode=last-week');
+    await screen.findByText('Aucun pointage sur cette période.');
+
+    // 90 days up to Wednesday 18 November, across the switch to winter time
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('status=anomaly'));
+    expect(urls).toEqual(['/api/v1/users/me/clocks?status=anomaly&from=2026-08-21&to=2026-11-18&limit=1']);
+  });
+
+  it('shows no warning without anomalies', async () => {
+    renderPage();
+    await table();
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('status=anomaly'))).toBe(true));
+    expect(screen.queryByText(/sans départ pointé/)).not.toBeInTheDocument();
+  });
+
+  it('is not open to the admin', async () => {
+    role = 'admin';
+    renderPage();
+
+    expect(await screen.findByText('Vous n’avez pas accès à cette page.')).toBeInTheDocument();
+    expect(summaryCalls()).toHaveLength(0);
+  });
+});
