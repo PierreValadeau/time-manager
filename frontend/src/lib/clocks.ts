@@ -27,11 +27,16 @@ const CURRENT_KEY = [...MY_CLOCKS_KEY, 'current'] as const;
 // Highest page size the API accepts: far more sessions than a single day holds
 const DAY_SESSIONS_LIMIT = 100;
 
+// The backend turns an open session into an anomaly past its threshold:
+// polling lets a page left open pick that change up within a minute
+const CURRENT_REFETCH_MS = 60_000;
+
 // Open or forgotten session of the signed-in user, null when off duty
 export function useCurrentSession() {
   return useQuery({
     queryKey: CURRENT_KEY,
     queryFn: () => api.get<Session | null>('/users/me/clocks/current'),
+    refetchInterval: CURRENT_REFETCH_MS,
   });
 }
 
