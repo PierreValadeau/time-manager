@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middlewares/auth';
-import { authLimiter, userLimiter } from '../middlewares/rateLimit';
+import { authLimiter, userLimiter, changePasswordLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
 import { changePasswordSchema, loginSchema } from '../schemas/auth.schema';
 import { changePasswordHandler, loginHandler, logoutHandler, meHandler, refreshHandler } from '../controllers/auth.controller';
@@ -18,7 +18,7 @@ router.post('/logout', logoutHandler);
 
 router.get('/me', authenticate, userLimiter, meHandler);
 
-router.put('/password', authenticate, userLimiter, validate({ body: changePasswordSchema }), changePasswordHandler);
+router.put('/password', authenticate, userLimiter, changePasswordLimiter, validate({ body: changePasswordSchema }), changePasswordHandler);
 
 
 export default router;
