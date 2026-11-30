@@ -239,7 +239,19 @@ describe('getMe', () => {
 describe('changePassword', () => {
   const change = { currentPassword: 'old-password', newPassword: 'new-password-12' };
   const sessionError = { status: 401, code: 'UNAUTHENTICATED', message: 'Session absente ou expirée' };
-  const wrongPasswordError = { status: 401, code: 'UNAUTHENTICATED', message: 'Mot de passe actuel incorrect' };
+  // 400, not 401: a 401 would make the front refresh and replay the attempt (PR #35 review)
+  const wrongPasswordError = {
+    status: 400,
+    code: 'VALIDATION_ERROR',
+    message: 'Mot de passe actuel incorrect',
+    details: [{ field: 'currentPassword', issue: 'incorrect' }],
+  };
+  const noPasswordError = {
+    status: 400,
+    code: 'VALIDATION_ERROR',
+    message: "Ce compte n'a pas encore de mot de passe : utilisez « Mot de passe oublié » pour en définir un",
+    details: [{ field: 'currentPassword', issue: 'not_set' }],
+  };
 
   const expectNoWrite = () => {
     expect(updateUserMock).not.toHaveBeenCalled();
@@ -265,14 +277,14 @@ describe('changePassword', () => {
       expectNoWrite();
     });
 
-    it('answers 401 for an account without a password (Microsoft-only), without comparing', async () => {
+    it('answers 400 not_set for an account without a password (Microsoft-only), without comparing', async () => {
       findUniqueMock.mockResolvedValue({ passwordHash: null, deletedAt: null });
-      await expect(changePassword('001', change)).rejects.toMatchObject(wrongPasswordError);
+      await expect(changePassword('001', change)).rejects.toMatchObject(noPasswordError);
       expect(verifyPasswordMock).not.toHaveBeenCalled();
       expectNoWrite();
     });
 
-    it('answers 401 when the current password is wrong, without hashing or writing', async () => {
+    it('answers 400 incorrect when the current password is wrong, without hashing or writing', async () => {
       verifyPasswordMock.mockResolvedValue(false);
       await expect(changePassword('001', change)).rejects.toMatchObject(wrongPasswordError);
       expect(hashPasswordMock).not.toHaveBeenCalled();

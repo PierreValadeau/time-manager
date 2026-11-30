@@ -411,12 +411,22 @@ describe('PUT /api/v1/auth/password', () => {
       expect(error.details).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'newPassword' })]));
     });
 
-    it('answers 401 without any cookie when the current password is wrong', async () => {
+    it('answers 400 on currentPassword, without any cookie, when the current password is wrong', async () => {
       verifyPasswordMock.mockResolvedValue(false);
       const res = await putPassword(change, session);
-      expect(res.status).toBe(401);
-      expect(JSON.parse(res.text).error.message).toBe('Mot de passe actuel incorrect');
+      expect(res.status).toBe(400);
+      const { error } = JSON.parse(res.text);
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.message).toBe('Mot de passe actuel incorrect');
+      expect(error.details).toEqual([{ field: 'currentPassword', issue: 'incorrect' }]);
       expect(res.cookies).toHaveLength(0);
+    });
+
+    it('never answers 401 for a wrong current password: the front would refresh and replay it', async () => {
+      // A replay would count twice in changePasswordLimiter (PR #35 review)
+      verifyPasswordMock.mockResolvedValue(false);
+      const res = await putPassword(change, session);
+      expect(res.status).not.toBe(401);
     });
   });
 

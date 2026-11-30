@@ -179,7 +179,7 @@ describe('changePassword (PostgreSQL)', () => {
     const before = await storedHash(user.id);
 
     await expect(changePassword(user.id, { currentPassword: 'wrong-password', newPassword: NEW }))
-      .rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+      .rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
 
     expect(await storedHash(user.id)).toBe(before);
     expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(2);
