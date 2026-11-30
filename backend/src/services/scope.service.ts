@@ -10,6 +10,9 @@ export type Caller = NonNullable<Express.Request['user']>;
 // "Soi": the caller acts on their own account
 export const isSelf = (caller: Caller, userId: string) => caller.id === userId;
 
+// Alias me (contract, section 1): the caller's own id
+export const resolveUserId = (caller: Caller, id: string) => id === 'me' ? caller.id : id;
+
 // "Manager de l'équipe": the designated manager of the team, or the admin
 export async function isTeamManager(caller: Caller, teamId: string) {
   if (caller.role === 'admin') return true;
@@ -30,4 +33,12 @@ export async function isManagerOfEmployee(caller: Caller, userId: string) {
     select: { teamId: true },
   });
   return membership !== null;
+}
+
+// Teams managed by the caller: one query for the whole page
+// Admin and employee receive a empty set
+export async function managedTeamIds(actor: Caller): Promise<Set<string>> {
+  if (actor.role !== 'manager') return new Set();
+  const teams = await prisma.team.findMany({ where: { managerId: actor.id }, select: { id: true } });
+  return new Set(teams.map(team => team.id));
 }
