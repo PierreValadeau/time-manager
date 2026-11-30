@@ -27,6 +27,19 @@ export const userLimiter = rateLimit({
   },
 });
 
+export const CHANGE_PASSWORD_LIMIT = 5;
+
+export const changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: CHANGE_PASSWORD_LIMIT,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => (req.user ? `change-password:${req.user.id}` : ipKeyGenerator(req.ip ?? '')),
+  handler: (_req, _res, next) => {
+    next(new AppError(429, 'RATE_LIMITED', 'Trop de tentatives, réessayez plus tard'));
+  },
+});
+
 // Every /api/v1 route, before authenticate: 1000 requests per minute and per IP. Generous on
 // purpose: a whole office can share one IP.
 export const API_LIMIT_PER_MINUTE = 1000;
