@@ -67,3 +67,12 @@ export function weeklyReferenceMinutes(): number {
   }
   return hours * 60;
 }
+
+// Base URL of the frontend, without trailing slash (setup links, Microsoft login redirects)
+export function getFrontendUrl(): string {
+  const value = process.env.FRONTEND_URL;
+  if (!value || !URL.canParse(value)) {
+    throw new Error('FRONTEND_URL must be set to a valid URL');
+  }
+  return value.replace(/\/+$/, '');
+}

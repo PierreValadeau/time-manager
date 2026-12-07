@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   anomalyThresholdHours,
   appTimezone,
+  getFrontendUrl,
   lateToleranceMinutes,
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
@@ -135,5 +136,21 @@ describe('weeklyReferenceMinutes', () => {
   it.each(['abc', '0', '-35', '169', '35.33', ' ', '3.5e1'])('throws on an invalid value (%s)', (value) => {
     vi.stubEnv('WEEKLY_REFERENCE_HOURS', value);
     expect(() => weeklyReferenceMinutes()).toThrow('WEEKLY_REFERENCE_HOURS');
+  });
+});
+
+describe('getFrontendUrl', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns the URL without trailing slashes', () => {
+    vi.stubEnv('FRONTEND_URL', 'http://localhost:5173//');
+    expect(getFrontendUrl()).toBe('http://localhost:5173');
+  });
+
+  it.each(['', 'not a url'])('throws for %j', value => {
+    vi.stubEnv('FRONTEND_URL', value);
+    expect(() => getFrontendUrl()).toThrow(/FRONTEND_URL/);
   });
 });
