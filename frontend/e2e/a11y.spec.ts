@@ -1,5 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Result } from 'axe-core';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { REPORT_DIR, type PageReport, type Violation } from './a11y-report.ts';
@@ -9,9 +9,10 @@ import type { Role, User } from '../src/auth/auth-context.ts';
 type Session = Role | 'anonymous';
 
 // Main pages of the app: add each new page here, with the session it needs
-const PAGES: { name: string; path: string; session: Session }[] = [
+const PAGES: { name: string; path: string; session: Session; ready?: (page: Page) => Locator }[] = [
   { name: 'Connexion', path: '/connexion', session: 'anonymous' },
   { name: 'Accueil', path: '/', session: 'employee' },
+  { name: 'Mes heures', path: '/mes-heures', session: 'employee', ready: page => page.getByRole('table') },
   { name: 'Page introuvable', path: '/page-inexistante', session: 'employee' },
 ];
 
@@ -40,6 +41,36 @@ function fakeUser(role: Role): User {
   };
 }
 
+const localDay = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+// Weekdays of the range up to today, today still open
+function fakeSummary(url: string) {
+  const params = new URL(url).searchParams;
+  const from = params.get('from') ?? '';
+  const to = params.get('to') ?? '';
+  const today = localDay(new Date());
+  const periods = [];
+  const [year, month, day] = from.split('-').map(Number);
+  for (let date = new Date(year, month - 1, day); localDay(date) <= to && localDay(date) <= today; date.setDate(date.getDate() + 1)) {
+    if (date.getDay() === 0 || date.getDay() === 6) continue;
+    const at = (hours: number, minutes: number) =>
+      new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes).toISOString();
+    const open = localDay(date) === today;
+    const workedMinutes = open ? 192 : 380 + (date.getDate() % 5) * 15;
+    periods.push({
+      period: localDay(date),
+      workedMinutes,
+      firstClockIn: at(8, 45),
+      lastClockOut: open ? at(12, 30) : at(17, 30),
+      sessions: 2,
+      status: open ? 'open' : 'closed',
+    });
+  }
+  const totalMinutes = periods.reduce((sum, period) => sum + period.workedMinutes, 0);
+  return { from, to, totalMinutes, periods };
+}
+
 // No backend in CI: each endpoint the pages call gets a realistic answer.
 // Routes registered last are matched first, so the catch-all comes before the specific ones
 async function mockApi(page: Page, session: Session) {
@@ -51,6 +82,11 @@ async function mockApi(page: Page, session: Session) {
   await page.route('**/api/v1/users/me/clocks?*', route =>
     route.fulfill({ json: { data: [], meta: { page: 1, limit: 100, total: 0 } } }),
   );
+  // One anomaly, so the warning shows
+  await page.route('**/api/v1/users/me/clocks?status=anomaly&from=*', route =>
+    route.fulfill({ json: { data: [], meta: { page: 1, limit: 1, total: 1 } } }),
+  );
+  await page.route('**/api/v1/users/me/clocks/summary?*', route => route.fulfill({ json: fakeSummary(route.request().url()) }));
   // A visitor gets 401 on both: the app then shows the login page
   await page.route('**/api/v1/auth/refresh', route => route.fulfill(UNAUTHORIZED));
   await page.route('**/api/v1/auth/me', route =>
@@ -58,13 +94,14 @@ async function mockApi(page: Page, session: Session) {
   );
 }
 
-for (const { name, path, session } of PAGES) {
+for (const { name, path, session, ready } of PAGES) {
   test(`${name} (${path}) has no WCAG AA violation`, async ({ page }, testInfo) => {
     await mockApi(page, session);
     await page.goto(path);
     // A guard redirect would audit another page than the one listed
     await expect(page).toHaveURL(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    if (ready) await expect(ready(page)).toBeVisible();
 
     const { violations, incomplete } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 

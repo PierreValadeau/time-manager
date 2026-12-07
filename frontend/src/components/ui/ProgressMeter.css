@@ -1,0 +1,45 @@
+.progress-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progress-meter-value {
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.progress-meter-goal {
+  font-size: 16px;
+  letter-spacing: 0;
+  color: var(--color-neutral-400);
+}
+
+.progress-meter-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-neutral-800);
+}
+.progress-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+
+.progress-meter-status {
+  font-size: 13px;
+  color: var(--color-neutral-400);
+}
+
+@media (forced-colors: active) {
+  .progress-meter-track {
+    forced-color-adjust: none;
+    background: Canvas;
+    outline: 1px solid CanvasText;
+  }
+  .progress-meter-fill {
+    background: Highlight;
+  }
+}
