@@ -21,23 +21,33 @@ export type ClockHistoryQuery = z.infer<typeof clockHistoryQuerySchema>;
 export const MAX_SUMMARY_DAYS = 366;
 const DAY_MS = 86_400_000;
 
+// Required local days (APP_TIMEZONE), both inclusive: shared by every summary query
+export const summaryPeriodShape = {
+  from: z.iso.date(),
+  to: z.iso.date(),
+};
+
+// Refinements on a built object: Zod 4 forbids extend/omit once a schema is refined
+export function refineSummaryPeriod<T extends z.ZodType<{ from: string; to: string }>>(schema: T): T {
+  return schema
+    .refine(query => query.from <= query.to, {
+      path: ['to'],
+      message: 'to must not be before from',
+    })
+    // Calendar days: Date.parse reads YYYY-MM-DD as UTC midnight, so no DST hour is lost
+    .refine(query => (Date.parse(query.to) - Date.parse(query.from)) / DAY_MS < MAX_SUMMARY_DAYS, {
+      path: ['to'],
+      message: `the period must not exceed ${MAX_SUMMARY_DAYS} days`,
+    });
+}
+
 // GET /users/:id/clocks/summary?from=2026-10-05&to=2026-10-11&groupBy=week
-// from and to are required local days (APP_TIMEZONE), both inclusive
-export const clockSummaryQuerySchema = z
-  .object({
-    from: z.iso.date(),
-    to: z.iso.date(),
+export const clockSummaryQuerySchema = refineSummaryPeriod(
+  z.object({
+    ...summaryPeriodShape,
     groupBy: z.enum(['day', 'week']).default('day'),
   })
-  .refine(query => query.from <= query.to, {
-    path: ['to'],
-    message: 'to must not be before from',
-  })
-  // Calendar days: Date.parse reads YYYY-MM-DD as UTC midnight, so no DST hour is lost
-  .refine(query => (Date.parse(query.to) - Date.parse(query.from)) / DAY_MS < MAX_SUMMARY_DAYS, {
-    path: ['to'],
-    message: `the period must not exceed ${MAX_SUMMARY_DAYS} days`,
-  });
+);
 
 export type ClockSummaryQuery = z.infer<typeof clockSummaryQuerySchema>;
 

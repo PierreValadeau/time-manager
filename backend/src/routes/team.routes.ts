@@ -1,9 +1,25 @@
 import { Router } from 'express';
+import {
+  addTeamMemberHandler,
+  createTeamHandler,
+  deleteTeamHandler,
+  getTeamHandler,
+  listTeamsHandler,
+  removeTeamMemberHandler,
+  teamSummaryHandler,
+  updateTeamHandler,
+} from '../controllers/team.controller';
 import { authenticate, requireRole } from '../middlewares/auth';
+import { userLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
 import { idParamSchema } from '../schemas/common.schema';
-import { createTeamSchema, listTeamsQuerySchema, teamMemberParamSchema, updateTeamSchema } from '../schemas/team.schema';
-import { createTeamHandler, getTeamHandler, listTeamsHandler, updateTeamHandler, deleteTeamHandler, addTeamMemberHandler, removeTeamMemberHandler } from '../controllers/team.controller';
+import {
+  createTeamSchema,
+  listTeamsQuerySchema,
+  teamMemberParamSchema,
+  teamSummaryQuerySchema,
+  updateTeamSchema,
+} from '../schemas/team.schema';
 
 const router = Router();
 
@@ -12,19 +28,28 @@ router.post(
   authenticate,
   requireRole('manager', 'admin'),
   validate({ body: createTeamSchema }),
-  createTeamHandler,
+  createTeamHandler
 );
 
 router.get('/', authenticate, validate({ query: listTeamsQuerySchema }), listTeamsHandler);
 
 router.get('/:id', authenticate, validate({ params: idParamSchema }), getTeamHandler);
 
+router.get(
+  '/:id/summary',
+  authenticate,
+  userLimiter,
+  requireRole('manager', 'admin'),
+  validate({ params: idParamSchema, query: teamSummaryQuerySchema }),
+  teamSummaryHandler
+);
+
 router.put(
   '/:id',
   authenticate,
   requireRole('manager', 'admin'),
   validate({ params: idParamSchema, body: updateTeamSchema }),
-  updateTeamHandler,
+  updateTeamHandler
 );
 
 router.delete(
@@ -32,7 +57,7 @@ router.delete(
   authenticate,
   requireRole('manager', 'admin'),
   validate({ params: idParamSchema }),
-  deleteTeamHandler,
+  deleteTeamHandler
 );
 
 router.put(
@@ -40,7 +65,7 @@ router.put(
   authenticate,
   requireRole('manager', 'admin'),
   validate({ params: teamMemberParamSchema }),
-  addTeamMemberHandler,
+  addTeamMemberHandler
 );
 
 router.delete(
@@ -48,7 +73,7 @@ router.delete(
   authenticate,
   requireRole('manager', 'admin'),
   validate({ params: teamMemberParamSchema }),
-  removeTeamMemberHandler,
+  removeTeamMemberHandler
 );
 
 export default router;

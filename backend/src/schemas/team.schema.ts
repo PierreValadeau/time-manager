@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { refineSummaryPeriod, summaryPeriodShape } from './clock.schema';
 import { paginationSchema } from './common.schema';
 
 export const createTeamSchema = z.object({
@@ -24,6 +25,10 @@ export const teamMemberParamSchema = z.object({
   userId: z.uuidv4(),
 });
 
+// GET /teams/:id/summary?from=2026-10-01&to=2026-10-31: same period rules as the clock summary
+export const teamSummaryQuerySchema = refineSummaryPeriod(z.object(summaryPeriodShape));
+
 export type CreateTeamInput = z.infer<typeof createTeamSchema>;
 export type ListTeamsQuery = z.infer<typeof listTeamsQuerySchema>;
 export type UpdateTeamInput = z.infer<typeof updateTeamSchema>;
+export type TeamSummaryQuery = z.infer<typeof teamSummaryQuerySchema>;
