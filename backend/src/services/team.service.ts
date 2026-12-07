@@ -1,9 +1,17 @@
 import { Prisma, type UserRole } from '@prisma/client';
-import prisma from '../lib/prisma';
 import AppError from '../errors/AppError';
-import { isTeamManager, Caller } from './scope.service';
-import type { CreateTeamInput, ListTeamsQuery, UpdateTeamInput } from '../schemas/team.schema';
 import { escapeLike } from '../lib/escapeLike';
+import prisma from '../lib/prisma';
+import type {
+  CreateTeamInput,
+  ListTeamsQuery,
+  TeamSummaryQuery,
+  UpdateTeamInput,
+} from '../schemas/team.schema';
+import { clockInRange, type HistoryOptions } from './clock.service';
+import type { ClockSession } from './hours.service';
+import { computeTeamAverages, type TeamAverages } from './kpi.service';
+import { Caller, isTeamManager } from './scope.service';
 
 // User roles that can be added to a team
 const TEAM_MEMBER_ROLES: UserRole[] = ['employee', 'manager'];
@@ -159,7 +167,13 @@ export async function listTeams(actor: Caller, { page, limit, search }: ListTeam
   const skip = (page - 1) * limit;
 
   const [rows, total] = await Promise.all([
-    prisma.team.findMany({ where, select: teamListSelect, orderBy: { name: 'asc' }, skip, take: limit }),
+    prisma.team.findMany({
+      where,
+      select: teamListSelect,
+      orderBy: { name: 'asc' },
+      skip,
+      take: limit,
+    }),
     prisma.team.count({ where }),
   ]);
 
@@ -244,9 +258,78 @@ export async function addTeamMember(actor: Caller, teamId: string, userId: strin
 }
 
 // DELETE /teams/:id/members/:userId: the user account itself is untouched
-export async function removeTeamMember(actor: Caller, teamId: string, userId: string): Promise<void> {
+export async function removeTeamMember(
+  actor: Caller,
+  teamId: string,
+  userId: string
+): Promise<void> {
   await assertCanManageTeam(actor, teamId);
   await assertUserExists(userId);
 
   await prisma.teamMember.deleteMany({ where: { teamId, userId } });
+}
+
+export type TeamSummary = TeamAverages & {
+  teamId: string;
+  from: string;
+  to: string;
+};
+
+// GET /teams/:id/summary: daily and weekly averages of the members
+export async function getTeamSummary(
+  actor: Caller,
+  teamId: string,
+  query: TeamSummaryQuery,
+  options: HistoryOptions
+): Promise<TeamSummary> {
+  const { from, to } = query;
+  const { now, anomalyThresholdHours, timezone } = options;
+
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: {
+      members: {
+        // Same order as GET /teams/:id, plus createdAt for the weekly average
+        orderBy: teamSelect.members.orderBy,
+        select: { user: { select: { ...teamSelect.members.select.user.select, createdAt: true } } },
+      },
+    },
+  });
+  if (!team) throw new AppError(404, 'NOT_FOUND', 'Équipe introuvable');
+
+  if (!(await isTeamManager(actor, teamId))) {
+    throw new AppError(403, 'FORBIDDEN', 'Droits insuffisants pour cette action');
+  }
+
+  const members = team.members.map(member => member.user);
+  // One query for the whole team; a session belongs to the day of its clock-in
+  const clocks = members.length
+    ? await prisma.clock.findMany({
+        where: {
+          userId: { in: members.map(m => m.id) },
+          clockIn: clockInRange(from, to, timezone),
+        },
+        select: { userId: true, clockIn: true, clockOut: true, correctedById: true },
+        orderBy: { clockIn: 'asc' },
+      })
+    : [];
+
+  const byUser = new Map<string, ClockSession[]>();
+  for (const { userId, ...session } of clocks) {
+    const sessions = byUser.get(userId);
+    if (sessions) sessions.push(session);
+    else byUser.set(userId, [session]);
+  }
+
+  const averages = computeTeamAverages(
+    members.map(({ id, firstName, lastName, createdAt }) => ({
+      userId: id,
+      firstName,
+      lastName,
+      createdAt,
+      sessions: byUser.get(id) ?? [],
+    })),
+    { from, to, timezone, now, anomalyThresholdHours }
+  );
+  return { teamId, from, to, ...averages };
 }

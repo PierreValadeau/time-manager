@@ -23,12 +23,15 @@ export type Punctuality = PunctualityCounts & {
   days: PunctualityDay[];
 };
 
-export type OvertimeOptions = {
+export type PeriodOptions = {
   from: string;
   to: string;
   timezone: string;
   now: Date;
   anomalyThresholdHours: number;
+};
+
+export type OvertimeOptions = PeriodOptions & {
   weeklyReferenceMinutes: number;
 };
 
@@ -57,7 +60,10 @@ export function punctualityRate(punctualDays: number, workedDays: number): numbe
 }
 
 // Anomaly and open sessions count: the arrival is still real
-export function computePunctuality(sessions: ClockSession[], options: PunctualityOptions): Punctuality {
+export function computePunctuality(
+  sessions: ClockSession[],
+  options: PunctualityOptions
+): Punctuality {
   const { timezone, workdayStartMinutes, lateToleranceMinutes } = options;
   const deadline = workdayStartMinutes + lateToleranceMinutes;
   const firstByDay = new Map<string, Date>();
@@ -76,7 +82,7 @@ export function computePunctuality(sessions: ClockSession[], options: Punctualit
       return { day, firstClockIn, punctual: local.hour * 60 + local.minute <= deadline };
     });
 
-  const punctualDays = days.filter((d) => d.punctual).length;
+  const punctualDays = days.filter(d => d.punctual).length;
   return {
     workedDays: days.length,
     punctualDays,
@@ -86,7 +92,12 @@ export function computePunctuality(sessions: ClockSession[], options: Punctualit
 }
 
 // ISO week keys entirely inside [from, to] and, with endedBy, finished by then
-export function completeWeeks(from: string, to: string, timezone: string, endedBy?: Date): string[] {
+export function completeWeeks(
+  from: string,
+  to: string,
+  timezone: string,
+  endedBy?: Date
+): string[] {
   const first = DateTime.fromISO(from, { zone: timezone }).startOf('day');
   const last = DateTime.fromISO(to, { zone: timezone });
   if (!first.isValid || !last.isValid) throw new Error(`Invalid date or timezone: ${from}, ${to}`);
@@ -103,19 +114,33 @@ export function completeWeeks(from: string, to: string, timezone: string, endedB
   return weeks;
 }
 
-// Complete, finished weeks only; a week with an open or anomaly session has an unreliable total
-export function computeOvertime(sessions: ClockSession[], options: OvertimeOptions): Overtime {
-  const { from, to, timezone, now, anomalyThresholdHours, weeklyReferenceMinutes } = options;
+export type WeekTotal = {
+  week: string;
+  workedMinutes: number;
+};
+
+// Complete, finished weeks only; a week with an open or anomaly session has an unreliable total.
+// Shared by overtime and the team averages, so both cover the same weeks
+export function finishedWeekTotals(
+  sessions: ClockSession[],
+  options: PeriodOptions
+): { weeks: WeekTotal[]; skipped: SkippedWeek[] } {
+  const { from, to, timezone, now, anomalyThresholdHours } = options;
   const weeks = completeWeeks(from, to, timezone, now);
-  const summary = summarizeSessions(sessions, { groupBy: 'week', timezone, now, anomalyThresholdHours });
-  const byWeek = new Map(summary.periods.map((p) => [p.period, p]));
+  const summary = summarizeSessions(sessions, {
+    groupBy: 'week',
+    timezone,
+    now,
+    anomalyThresholdHours,
+  });
+  const byWeek = new Map(summary.periods.map(p => [p.period, p]));
   const anomalyWeeks = new Set(
     sessions
-      .filter((s) => sessionStatus(s, now, anomalyThresholdHours) === 'anomaly')
-      .map((s) => periodKey(s.clockIn, 'week', timezone))
+      .filter(s => sessionStatus(s, now, anomalyThresholdHours) === 'anomaly')
+      .map(s => periodKey(s.clockIn, 'week', timezone))
   );
 
-  const counted: WeekOvertime[] = [];
+  const counted: WeekTotal[] = [];
   const skipped: SkippedWeek[] = [];
   for (const week of weeks) {
     const period = byWeek.get(week);
@@ -127,15 +152,125 @@ export function computeOvertime(sessions: ClockSession[], options: OvertimeOptio
       skipped.push({ week, reason: 'open' });
       continue;
     }
-    const workedMinutes = period?.workedMinutes ?? 0;
-    const overtimeMinutes = Math.max(0, workedMinutes - weeklyReferenceMinutes);
-    counted.push({ week, workedMinutes, overtimeMinutes });
+    // A complete week without any clock counts 0
+    counted.push({ week, workedMinutes: period?.workedMinutes ?? 0 });
   }
+  return { weeks: counted, skipped };
+}
+
+export function computeOvertime(sessions: ClockSession[], options: OvertimeOptions): Overtime {
+  const { weeklyReferenceMinutes, ...weekOptions } = options;
+  const { weeks, skipped } = finishedWeekTotals(sessions, weekOptions);
+  const counted = weeks.map(({ week, workedMinutes }) => ({
+    week,
+    workedMinutes,
+    overtimeMinutes: Math.max(0, workedMinutes - weeklyReferenceMinutes),
+  }));
 
   return {
     overtimeMinutes: counted.length ? counted.reduce((sum, w) => sum + w.overtimeMinutes, 0) : null,
     weeks: counted,
     skipped,
+  };
+}
+
+export type DayTotal = {
+  day: string;
+  workedMinutes: number;
+};
+
+// Worked days of [from, to] that are over: today and a day with an open session are partial.
+// Anomaly-only days have no period (summarizeSessions leaves anomalies out)
+export function finishedDayTotals(sessions: ClockSession[], options: PeriodOptions): DayTotal[] {
+  const { from, to, timezone, now, anomalyThresholdHours } = options;
+  const today = periodKey(now, 'day', timezone);
+  const summary = summarizeSessions(sessions, {
+    groupBy: 'day',
+    timezone,
+    now,
+    anomalyThresholdHours,
+  });
+
+  const anomalyDays = new Set(
+    sessions
+      .filter(s => sessionStatus(s, now, anomalyThresholdHours) === 'anomaly')
+      .map(s => periodKey(s.clockIn, 'day', timezone))
+  );
+  return summary.periods
+    .filter(p => p.status !== 'open' && !anomalyDays.has(p.period))
+    .filter(p => p.period < today && p.period >= from && p.period <= to)
+    .map(p => ({ day: p.period, workedMinutes: p.workedMinutes }));
+}
+
+// Local Monday 00:00 of an ISO week label (2026-W41)
+export function weekStart(week: string, timezone: string): Date {
+  const start = DateTime.fromISO(week, { zone: timezone });
+  if (!start.isValid) throw new Error(`Invalid week or timezone: ${week}, ${timezone}`);
+  return start.toJSDate();
+}
+
+export function averageMinutes(totalMinutes: number, count: number): number | null {
+  return count === 0 ? null : Math.round(totalMinutes / count);
+}
+
+export type TeamMemberSessions = {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  sessions: ClockSession[];
+  createdAt?: Date;
+};
+
+export type MemberAverages = {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  averageDailyMinutes: number | null;
+  averageWeeklyMinutes: number | null;
+};
+
+export type TeamAverages = {
+  averageDailyMinutes: number | null;
+  averageWeeklyMinutes: number | null;
+  members: MemberAverages[];
+};
+
+// Team averages pool every counted day (or week) of every member, not an average of averages
+export function computeTeamAverages(
+  members: TeamMemberSessions[],
+  options: PeriodOptions
+): TeamAverages {
+  const totals = { dayMinutes: 0, days: 0, weekMinutes: 0, weeks: 0 };
+
+  const result = members.map(({ userId, firstName, lastName, sessions, createdAt }) => {
+    const days = finishedDayTotals(sessions, options);
+    // No worked day in the period (leave, new hire): no weekly average rather than 0
+    const weeks = days.length
+      ? finishedWeekTotals(sessions, options).weeks.filter(
+          w => !createdAt || weekStart(w.week, options.timezone) >= createdAt
+        )
+      : [];
+    const dayMinutes = days.reduce((sum, d) => sum + d.workedMinutes, 0);
+    const weekMinutes = weeks.reduce((sum, w) => sum + w.workedMinutes, 0);
+
+    totals.dayMinutes += dayMinutes;
+    totals.days += days.length;
+    totals.weekMinutes += weekMinutes;
+    totals.weeks += weeks.length;
+
+    return {
+      userId,
+      firstName,
+      lastName,
+      averageDailyMinutes: averageMinutes(dayMinutes, days.length),
+      averageWeeklyMinutes: averageMinutes(weekMinutes, weeks.length),
+    };
+  });
+
+  return {
+    averageDailyMinutes: averageMinutes(totals.dayMinutes, totals.days),
+    averageWeeklyMinutes: averageMinutes(totals.weekMinutes, totals.weeks),
+    members: result,
   };
 }
 
@@ -149,6 +284,6 @@ export function aggregatePunctuality(
 }
 
 export function aggregateOvertime(items: { overtimeMinutes: number | null }[]): number | null {
-  const values = items.map((i) => i.overtimeMinutes).filter((v): v is number => v !== null);
+  const values = items.map(i => i.overtimeMinutes).filter((v): v is number => v !== null);
   return values.length ? values.reduce((sum, v) => sum + v, 0) : null;
 }
