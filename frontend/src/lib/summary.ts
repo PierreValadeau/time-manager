@@ -1,4 +1,5 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { api } from './api';
 import { MY_CLOCKS_KEY, type Paginated, type Session } from './clocks';
 
@@ -28,16 +29,31 @@ export type DayRow = {
 };
 
 const OPEN_REFRESH_MS = 60_000;
+const ANOMALIES_KEY = [...MY_CLOCKS_KEY, 'anomalies'] as const;
 
 // Under MY_CLOCKS_KEY: clocking from the home page refreshes it
 export function useHoursSummary(from: string, to: string) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: [...MY_CLOCKS_KEY, 'summary', from, to],
     queryFn: () =>
       api.get<HoursSummary>(`/users/me/clocks/summary?from=${from}&to=${to}&groupBy=day`),
     refetchInterval: query => refreshWhileOpen(query.state.data),
     placeholderData: keepPreviousData,
   });
+
+  // An open session past the threshold leaves the summary as an anomaly: recount them
+  const open = refreshWhileOpen(query.data) !== false;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      // Several hooks may share this summary: reuse a recount already running
+      queryClient.invalidateQueries({ queryKey: ANOMALIES_KEY }, { cancelRefetch: false });
+    }
+    wasOpen.current = open;
+  }, [open, queryClient]);
+
+  return query;
 }
 
 export function refreshWhileOpen(data?: HoursSummary): number | false {
@@ -47,7 +63,7 @@ export function refreshWhileOpen(data?: HoursSummary): number | false {
 // Only meta.total is read
 export function useAnomalyCount(from: string, to: string) {
   return useQuery({
-    queryKey: [...MY_CLOCKS_KEY, 'anomalies', from, to],
+    queryKey: [...ANOMALIES_KEY, from, to],
     queryFn: () =>
       api.get<Paginated<Session>>(`/users/me/clocks?status=anomaly&from=${from}&to=${to}&limit=1`),
     select: page => page.meta.total,

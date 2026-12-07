@@ -7,12 +7,14 @@ import {
   ANOMALY_LOOKBACK_DAYS,
   DEFAULT_PERIOD,
   PERIOD_PRESETS,
+  appDay,
   daysBetween,
   isPeriodPreset,
   lastDays,
   parseDay,
   rangeFor,
   weekRange,
+  type DateRange,
   type PeriodPreset,
 } from '../lib/periods';
 import {
@@ -22,7 +24,7 @@ import {
   useHoursSummary,
   type DayRow,
 } from '../lib/summary';
-import { formatDuration, formatTime, localDay, useNow } from '../lib/time';
+import { formatDuration, formatTime, useNow } from '../lib/time';
 import './MyHoursPage.css';
 
 const PERIOD_PARAM = 'periode';
@@ -51,6 +53,20 @@ function chartSummary(rows: DayRow[]): string {
   return (
     `Total ${formatDuration(total)} sur ${plural(worked.length, 'jour travaillé', 'jours travaillés')}, ` +
     `objectif ${formatDuration(DAILY_GOAL_MINUTES)} par jour, ${plural(above, 'jour')} au-dessus.`
+  );
+}
+
+// Named after the data shown: the previous period stays on screen while the next one loads
+function periodLabel(preset: PeriodPreset, shown: DateRange, now: Date): string {
+  const matches = (value: PeriodPreset) => {
+    const range = rangeFor(value, now);
+    return range.from === shown.from && range.to === shown.to;
+  };
+  const match = matches(preset) ? preset : PERIOD_PRESETS.find(p => matches(p.value))?.value;
+  const label = PERIOD_PRESETS.find(p => p.value === match)?.label.toLowerCase();
+  return (
+    label ??
+    `du ${rowDayFormat.format(parseDay(shown.from))} au ${rowDayFormat.format(parseDay(shown.to))}`
   );
 }
 
@@ -105,10 +121,14 @@ const COLUMNS: TableColumn<DayRow>[] = [
 function Progress({ today }: { today: string }) {
   const titleId = useId();
   const week = weekRange(parseDay(today));
-  const { data, isPending, isError, refetch } = useHoursSummary(week.from, week.to);
+  const { data, isPending, isPlaceholderData, isError, refetch } = useHoursSummary(
+    week.from,
+    week.to
+  );
 
   let content;
-  if (isPending) {
+  // Right after midnight on Monday, the placeholder is last week's summary
+  if (isPending || isPlaceholderData) {
     content = <p className="text-muted">Chargement de votre progression…</p>;
   } else if (isError) {
     content = (
@@ -186,7 +206,8 @@ function PeriodPicker({
 function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }) {
   const chartTitleId = useId();
   const tableTitleId = useId();
-  const range = rangeFor(preset, parseDay(today));
+  const now = parseDay(today);
+  const range = rangeFor(preset, now);
   const { data, isPending, isError, isPlaceholderData, refetch } = useHoursSummary(
     range.from,
     range.to
@@ -209,7 +230,7 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
   } else if (data && data.periods.length > 0) {
     const days = daysBetween(data.from, data.to);
     const rows = fillDays(data, days);
-    const label = PERIOD_PRESETS.find(p => p.value === preset)?.label.toLowerCase();
+    const label = periodLabel(preset, data, now);
     content = (
       <div className="my-hours-detail" aria-busy={isPlaceholderData}>
         <section className="card" aria-labelledby={chartTitleId}>
@@ -254,7 +275,7 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
 
 function MyHoursPage() {
   // Rolls the dates over at midnight
-  const today = localDay(useNow(60_000));
+  const today = appDay(useNow(60_000));
   const [searchParams, setSearchParams] = useSearchParams();
   const param = searchParams.get(PERIOD_PARAM);
   const preset = isPeriodPreset(param) ? param : DEFAULT_PERIOD;

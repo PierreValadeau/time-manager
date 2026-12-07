@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysBetween, isPeriodPreset, lastDays, parseDay, rangeFor, weekRange } from '../../../src/lib/periods';
+import { appDay, daysBetween, isPeriodPreset, lastDays, parseDay, rangeFor, weekRange } from '../../../src/lib/periods';
 
 // DST cases, in Europe/Paris (see tests/setup.ts)
 const at = (day: string, hours = 12) => {
@@ -75,6 +75,21 @@ describe('daysBetween', () => {
 
   it('is empty when the range is reversed', () => {
     expect(daysBetween('2026-11-18', '2026-11-16')).toEqual([]);
+  });
+});
+
+describe('appDay', () => {
+  it('reads the day in Europe/Paris, whatever the browser zone', () => {
+    const previous = process.env.TZ;
+    process.env.TZ = 'America/Toronto';
+    try {
+      // 20:00 on the 17th in Toronto is 02:00 on the 18th in Paris
+      const date = new Date('2026-11-18T01:00:00Z');
+      expect(date.getDate()).toBe(17);
+      expect(appDay(date)).toBe('2026-11-18');
+    } finally {
+      process.env.TZ = previous;
+    }
   });
 });
 

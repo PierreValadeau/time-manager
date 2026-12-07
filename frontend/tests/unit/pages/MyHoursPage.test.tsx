@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -8,6 +8,7 @@ import { CLOCKING_ROLES, type Role, type User } from '../../../src/auth/auth-con
 import { RequireAuth, RequireRole } from '../../../src/auth/guards';
 import Layout from '../../../src/components/Layout';
 import type { RouteHandle } from '../../../src/lib/page-title';
+import { MY_CLOCKS_KEY } from '../../../src/lib/clocks';
 import { queryClient } from '../../../src/lib/queryClient';
 import type { HoursSummary, PeriodSummary } from '../../../src/lib/summary';
 import MyHoursPage from '../../../src/pages/MyHoursPage';
@@ -209,11 +210,26 @@ describe('MyHoursPage', () => {
 
     await userEvent.click(screen.getByRole('radio', { name: 'Semaine dernière' }));
 
-    const figure = screen.getByRole('figure');
+    // Still named after the week it shows, not the one being loaded
+    const figure = screen.getByRole('figure', { name: 'Heures par jour, cette semaine' });
     await waitFor(() => expect(figure.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true'));
     resolve(json(200, { from: '2026-11-09', to: '2026-11-15', totalMinutes: 0, periods: [] }));
     expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
     expect(screen.queryByRole('figure')).not.toBeInTheDocument();
+  });
+
+  it("does not show last week's progress after midnight on Monday", async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(2026, 10, 22, 23, 59, 30));
+    renderPage();
+    const week = await screen.findByRole('progressbar', { name: 'Cette semaine' });
+    expect(week).toHaveAttribute('aria-valuetext', '19h11 sur 35h00');
+
+    summaryResponse = () => new Promise(() => {});
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(await screen.findByText('Chargement de votre progression…')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Cette semaine' })).not.toBeInTheDocument();
   });
 
   it('says when nothing was clocked', async () => {
@@ -255,6 +271,21 @@ describe('MyHoursPage', () => {
     // 90 days up to Wednesday 18 November, across the switch to winter time
     const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('status=anomaly'));
     expect(urls).toEqual(['/api/v1/users/me/clocks?status=anomaly&from=2026-08-21&to=2026-11-18&limit=1']);
+  });
+
+  it('recounts the anomalies when the open day leaves the summary', async () => {
+    renderPage();
+    await table();
+    const anomalyCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('status=anomaly')).length;
+    await waitFor(() => expect(anomalyCalls()).toBe(1));
+
+    // Past the threshold, the open session turns into an anomaly on the next refresh
+    anomalies = 1;
+    periods = periods.filter((p) => p.status !== 'open');
+    await queryClient.invalidateQueries({ queryKey: [...MY_CLOCKS_KEY, 'summary'] });
+
+    expect(await screen.findByText(/^1 session sans départ pointé/)).toBeInTheDocument();
+    expect(anomalyCalls()).toBe(2);
   });
 
   it('shows no warning without anomalies', async () => {

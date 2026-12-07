@@ -13,6 +13,20 @@ export const DEFAULT_PERIOD: PeriodPreset = 'this-week';
 
 export const ANOMALY_LOOKBACK_DAYS = 90;
 
+// The backend groups days in APP_TIMEZONE, whatever the browser zone
+const APP_TIMEZONE = 'Europe/Paris';
+const appDayFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: APP_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function appDay(date: Date): string {
+  const parts = Object.fromEntries(appDayFormat.formatToParts(date).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 // Local days (YYYY-MM-DD), both included
 export type DateRange = { from: string; to: string };
 
