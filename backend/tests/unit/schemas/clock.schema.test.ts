@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { correctClockSchema, MAX_REASON_LENGTH } from '../../../src/schemas/clock.schema';
+import { clockSummaryQuerySchema, correctClockSchema, MAX_REASON_LENGTH } from '../../../src/schemas/clock.schema';
 
 const valid = {
   clockIn: '2026-10-05T07:00:00Z',
@@ -64,5 +64,31 @@ describe('correctClockSchema', () => {
 
   it('accepts a session longer than the anomaly threshold', () => {
     expect(failingFields({ ...valid, clockOut: '2026-10-06T01:00:00Z' })).toEqual([]);
+  });
+});
+
+describe('clockSummaryQuerySchema', () => {
+  const summaryFailingFields = (input: unknown) => {
+    const result = clockSummaryQuerySchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map(issue => issue.path.join('.'));
+  };
+
+  it('groups by day by default', () => {
+    expect(clockSummaryQuerySchema.parse({ from: '2026-10-05', to: '2026-10-11' })).toEqual({
+      from: '2026-10-05',
+      to: '2026-10-11',
+      groupBy: 'day',
+    });
+  });
+
+  it('keeps the shared period rules', () => {
+    expect(summaryFailingFields({ from: '2028-01-01', to: '2028-12-31', groupBy: 'week' })).toEqual([]);
+    expect(summaryFailingFields({ from: '2026-01-01', to: '2027-01-02' })).toEqual(['to']);
+    expect(summaryFailingFields({ from: '2026-10-11', to: '2026-10-05' })).toEqual(['to']);
+    expect(summaryFailingFields({ to: '2026-10-05' })).toEqual(['from']);
+  });
+
+  it('refuses an unknown groupBy', () => {
+    expect(summaryFailingFields({ from: '2026-10-05', to: '2026-10-11', groupBy: 'month' })).toEqual(['groupBy']);
   });
 });
