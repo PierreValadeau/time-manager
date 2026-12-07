@@ -7,12 +7,12 @@ import jwt from 'jsonwebtoken';
 import { verifyPassword } from '../../../src/lib/password';
 import { verifyAccessToken, signAccessToken } from '../../../src/lib/jwt';
 import { hashToken } from '../../../src/lib/token';
-import { authLimiter } from '../../../src/middlewares/rateLimit';
+import { authLimiter, changePasswordLimiter } from '../../../src/middlewares/rateLimit';
 
 // Integration test: the real app over HTTP, with only the database and bcrypt mocked
 vi.mock('../../../src/lib/prisma', () => {
   const db = {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn() },
     refreshToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   };
@@ -24,11 +24,13 @@ vi.mock('../../../src/lib/password', () => ({
   verifyPassword: vi.fn(),
 }));
 
-// Only authLimiter is bypassed: it would block this file after 5 logins. It is tested in rateLimit.test.ts.
-// A spy, so the tests can check which routes go through it
+// authLimiter and changePasswordLimiter are bypassed: they would block this file after 5 logins or
+// 5 password changes. They are tested in rateLimit.test.ts.
+// Spies, so the tests can check which routes go through them
 vi.mock('../../../src/middlewares/rateLimit', async importOriginal => ({
   ...(await importOriginal<typeof import('../../../src/middlewares/rateLimit')>()),
   authLimiter: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+  changePasswordLimiter: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
 }));
 
 
@@ -358,8 +360,115 @@ describe('GET /api/v1/auth/me', () => {
   it('does not touch the cookies', async () => {
     const token = signAccessToken({ id: '001', role: 'employee' });
     const res = await me(`access_token=${token}`);
-    expect(res.cookies.length).toBe(0); 
+    expect(res.cookies.length).toBe(0);
   });
 });
 
+// PUT /api/v1/auth/password over HTTP, with the given Cookie header (if any)
+const putPassword = async (payload: unknown, cookieHeader?: string) => {
+  const res = await fetch(`${baseUrl}/api/v1/auth/password`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', ...(cookieHeader ? { cookie: cookieHeader } : {}) },
+    body: JSON.stringify(payload),
+  });
+  return { status: res.status, cookies: res.headers.getSetCookie(), text: await res.text() };
+};
+
+describe('PUT /api/v1/auth/password', () => {
+  const change = { currentPassword: 'old-password', newPassword: 'new-password-12' };
+  const createTokenMock = prisma.refreshToken.create as unknown as Mock;
+  let session: string;
+
+  beforeEach(() => {
+    findUniqueMock.mockResolvedValue({ passwordHash: 'real-hash', deletedAt: null });
+    revokeTokenMock.mockResolvedValue({ count: 1 });
+    session = `access_token=${signAccessToken({ id: '001', role: 'employee' })}`;
+  });
+
+  describe('failures', () => {
+    it('answers 401 without a session, before reading the database', async () => {
+      const res = await putPassword(change);
+      expect(res.status).toBe(401);
+      expect(findUniqueMock).not.toHaveBeenCalled();
+    });
+
+    it('does not count a request without a session: changePasswordLimiter is after authenticate', async () => {
+      const res = await putPassword(change);
+      expect(res.status).toBe(401);
+      expect(changePasswordLimiter).not.toHaveBeenCalled();
+    });
+
+    it('answers 401, not 400, without a session and with an invalid body', async () => {
+      const res = await putPassword({ newPassword: 'short' });
+      expect(res.status).toBe(401);
+    });
+
+    it('answers 400 when the new password is under 12 characters', async () => {
+      const res = await putPassword({ ...change, newPassword: 'a'.repeat(11) }, session);
+      expect(res.status).toBe(400);
+      const { error } = JSON.parse(res.text);
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.details).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'newPassword' })]));
+    });
+
+    it('answers 400 on currentPassword, without any cookie, when the current password is wrong', async () => {
+      verifyPasswordMock.mockResolvedValue(false);
+      const res = await putPassword(change, session);
+      expect(res.status).toBe(400);
+      const { error } = JSON.parse(res.text);
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.message).toBe('Mot de passe actuel incorrect');
+      expect(error.details).toEqual([{ field: 'currentPassword', issue: 'incorrect' }]);
+      expect(res.cookies).toHaveLength(0);
+    });
+
+    it('never answers 401 for a wrong current password: the front would refresh and replay it', async () => {
+      // A replay would count twice in changePasswordLimiter (PR #35 review)
+      verifyPasswordMock.mockResolvedValue(false);
+      const res = await putPassword(change, session);
+      expect(res.status).not.toBe(401);
+    });
+  });
+
+  describe('success', () => {
+    it('answers 204 with an empty body', async () => {
+      const res = await putPassword(change, session);
+      expect(res.status).toBe(204);
+      expect(res.text).toBe('');
+    });
+
+    it('sets the refresh_token cookie with the same attributes as login', async () => {
+      const { cookies } = await putPassword(change, session);
+      const refreshCookie = cookie(cookies, 'refresh_token');
+      expect(refreshCookie).toMatch(/HttpOnly/);
+      expect(refreshCookie).toMatch(/Secure/);
+      expect(refreshCookie).toMatch(/SameSite=Strict/);
+      expect(refreshCookie).toMatch(/Max-Age=604800/);
+      expect(refreshCookie).toMatch(/Path=\/api\/v1\/auth/);
+    });
+
+    it('puts the new token itself in the cookie: its hash is the one stored', async () => {
+      const { cookies } = await putPassword(change, session);
+      const value = cookie(cookies, 'refresh_token')!.split(';')[0].split('=')[1];
+      // A forgotten await would serialize the promise as j:{}
+      expect(decodeURIComponent(value)).not.toMatch(/^j:/);
+      expect(createTokenMock.mock.lastCall![0].data.tokenHash).toBe(hashToken(value));
+    });
+
+    it('does not set the access_token cookie: the current one stays valid', async () => {
+      const { cookies } = await putPassword(change, session);
+      expect(cookie(cookies, 'access_token')).toBeUndefined();
+    });
+
+    it('does not go through authLimiter, shared with login and keyed by IP', async () => {
+      await putPassword(change, session);
+      expect(authLimiter).not.toHaveBeenCalled();
+    });
+
+    it('goes through changePasswordLimiter, against brute force of the current password', async () => {
+      await putPassword(change, session);
+      expect(changePasswordLimiter).toHaveBeenCalledOnce();
+    });
+  });
+});
 

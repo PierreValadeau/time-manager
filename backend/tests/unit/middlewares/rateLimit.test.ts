@@ -6,6 +6,8 @@ import {
   API_LIMIT_PER_MINUTE,
   apiLimiter,
   authLimiter,
+  CHANGE_PASSWORD_LIMIT,
+  changePasswordLimiter,
   USER_LIMIT_PER_MINUTE,
   userLimiter,
 } from '../../../src/middlewares/rateLimit';
@@ -30,7 +32,12 @@ const buildApp = () => {
 
   app.post('/login', authLimiter, (_req, _res, next) => {
     next(new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect')); 
-  }); 
+  });
+
+  // Every attempt fails like a wrong current password
+  app.put('/password', changePasswordLimiter, (_req, _res, next) => {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Mot de passe actuel incorrect'));
+  });
 
   app.use(errorHandler);
   return app;
@@ -50,6 +57,9 @@ afterAll(() => {
 
 beforeEach(async () => {
   await Promise.all(['user:alice', 'user:bob'].map(key => userLimiter.resetKey(key)));
+  await Promise.all(
+    ['change-password:alice', 'change-password:bob'].map(key => changePasswordLimiter.resetKey(key)),
+  );
 });
 
 const get = async (user?: string) => {
@@ -109,6 +119,44 @@ describe('authLimiter', () => {
     const res = await fetch(`${baseUrl}/login`, { method: 'POST' }); 
     expect(res.status).toBe(429); 
     expect((await res.json()).error.code).toBe('RATE_LIMITED'); 
-    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60); 
-  }); 
-}); 
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
+  });
+});
+
+describe('changePasswordLimiter', () => {
+  const putPassword = async (user: string) => {
+    const res = await fetch(`${baseUrl}/password`, { method: 'PUT', headers: { 'x-user': user } });
+    return { status: res.status, headers: res.headers, body: await res.json() };
+  };
+
+  // Uses up the attempts of a user, each one failing with 401
+  const exhaustAttempts = async (user: string) => {
+    for (let i = 0; i < CHANGE_PASSWORD_LIMIT; i++) {
+      expect((await putPassword(user)).status).toBe(401);
+    }
+  };
+
+  it('answers 429 RATE_LIMITED on the 6th attempt within 15 minutes, failed attempts included', async () => {
+    // PR #35 review: same limit as the login (contract, section 3), against brute force
+    expect(CHANGE_PASSWORD_LIMIT).toBe(5);
+    await exhaustAttempts('alice');
+
+    const res = await putPassword('alice');
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
+  });
+
+  it('counts each user separately, even from the same IP', async () => {
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+    expect((await putPassword('bob')).status).toBe(401);
+  });
+
+  it('does not share its counter with userLimiter', async () => {
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+    // The rest of the app stays usable
+    expect((await get('alice')).status).toBe(200);
+  });
+});
