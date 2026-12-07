@@ -620,9 +620,17 @@ describe('computeTeamAverages', () => {
     expect(result.averageWeeklyMinutes).toBe(2100);
   });
 
-  it('counts the week of an account created on its Monday at midnight', () => {
-    const b = { ...member('b', days(W41, 420)), createdAt: new Date('2026-10-04T22:00:00Z') };
+  it('counts the week of an account created during its Monday', () => {
+    // Monday 5 October 09:00 in Paris, the first morning
+    const b = { ...member('b', days(W41, 420)), createdAt: new Date('2026-10-05T07:00:00Z') };
     const result = computeTeamAverages([b], periodOptions({ to: '2026-10-11' }));
+    expect(result.members[0].averageWeeklyMinutes).toBe(2100);
+  });
+
+  it('does not count the week of an account created on its Sunday evening', () => {
+    // Sunday 11 October 23:30 in Paris: W41 started before the creation day
+    const b = { ...member('b', days(W42, 420)), createdAt: new Date('2026-10-11T21:30:00Z') };
+    const result = computeTeamAverages([b], periodOptions({ to: '2026-10-18' }));
     expect(result.members[0].averageWeeklyMinutes).toBe(2100);
   });
 

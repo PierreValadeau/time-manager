@@ -244,10 +244,12 @@ export function computeTeamAverages(
 
   const result = members.map(({ userId, firstName, lastName, sessions, createdAt }) => {
     const days = finishedDayTotals(sessions, options);
+    // Accounts are often created on the first morning: compare with the local day of creation
+    const createdDay = createdAt && DateTime.fromJSDate(createdAt, { zone: options.timezone }).startOf('day').toJSDate();
     // No worked day in the period (leave, new hire): no weekly average rather than 0
     const weeks = days.length
       ? finishedWeekTotals(sessions, options).weeks.filter(
-          w => !createdAt || weekStart(w.week, options.timezone) >= createdAt
+          w => !createdDay || weekStart(w.week, options.timezone) >= createdDay
         )
       : [];
     const dayMinutes = days.reduce((sum, d) => sum + d.workedMinutes, 0);
