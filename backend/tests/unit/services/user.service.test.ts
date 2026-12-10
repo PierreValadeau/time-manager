@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../../../src/lib/prisma';
 import { hashToken } from '../../../src/lib/token';
 import { sendSetupLink } from '../../../src/services/mail.service';
-import { createUser, getUser, listUsers, updateUser, userSelect } from '../../../src/services/user.service';
+import { anonymizeUser, createUser, getUser, listUsers, updateUser, userSelect } from '../../../src/services/user.service';
 import type { Caller } from '../../../src/services/scope.service';
 import type { CreateUserInput } from '../../../src/schemas/user.schema';
 
@@ -12,8 +12,12 @@ import type { CreateUserInput } from '../../../src/schemas/user.schema';
 vi.mock('../../../src/lib/prisma', () => ({
   default: {
     user: { create: vi.fn(), findMany: vi.fn(), count: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-    team: { findMany: vi.fn() },
-    teamMember: { findFirst: vi.fn() },
+    team: { findMany: vi.fn(), count: vi.fn() },
+    teamMember: { findFirst: vi.fn(), deleteMany: vi.fn() },
+    refreshToken: { updateMany: vi.fn() },
+    passwordResetToken: { deleteMany: vi.fn() },
+    // Batch form: the operations are already started, the mock only waits for them
+    $transaction: vi.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
   },
 }));
 vi.mock('../../../src/services/mail.service', () => ({ sendSetupLink: vi.fn() }));
@@ -671,3 +675,141 @@ describe('updateUser', () => {
   });
 });
 
+describe('anonymizeUser', () => {
+  const ROLES: Record<string, 'employee' | 'manager' | 'admin'> = {
+    'employee-id': 'employee',
+    'member-id': 'employee',
+    'outsider-id': 'employee',
+    'manager-id': 'manager',
+    'other-manager-id': 'manager',
+    'admin-id': 'admin',
+  };
+
+  const countTeamsMock = prisma.team.count as unknown as Mock;
+  const deleteMembershipsMock = prisma.teamMember.deleteMany as unknown as Mock;
+  const revokeTokensMock = prisma.refreshToken.updateMany as unknown as Mock;
+  const deleteResetTokensMock = prisma.passwordResetToken.deleteMany as unknown as Mock;
+  const transactionMock = prisma.$transaction as unknown as Mock;
+
+  // Rejects with the given status and writes nothing
+  const expectRefused = async (promise: Promise<unknown>, status: number, code: string) => {
+    await expect(promise).rejects.toMatchObject({ status, code });
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    findUserMock.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      ROLES[where.id] ? { role: ROLES[where.id] } : null,
+    );
+    findMembershipMock.mockResolvedValue(null);
+    countTeamsMock.mockResolvedValue(0);
+    updateMock.mockResolvedValue({ id: 'whatever' });
+  });
+
+  describe('access', () => {
+    it('resolves "me" and lets an employee anonymize their own account', async () => {
+      await anonymizeUser(employee, 'me');
+      expect(updateMock.mock.lastCall![0].where).toEqual({ id: 'employee-id', deletedAt: null });
+    });
+
+    it("answers 403 to an employee targeting someone else, before any lookup", async () => {
+      await expectRefused(anonymizeUser(employee, 'member-id'), 403, 'FORBIDDEN');
+      expect(findUserMock).not.toHaveBeenCalled();
+    });
+
+    it('lets a manager anonymize an employee of one of their teams', async () => {
+      findMembershipMock.mockResolvedValue({ teamId: 'my-team' });
+      await anonymizeUser(manager, 'member-id');
+      expect(transactionMock).toHaveBeenCalledOnce();
+    });
+
+    it('answers 403 to a manager targeting an employee outside their teams', async () => {
+      await expectRefused(anonymizeUser(manager, 'outsider-id'), 403, 'FORBIDDEN');
+    });
+
+    it('answers 403 to a manager targeting another manager, even one in their teams', async () => {
+      findMembershipMock.mockResolvedValue({ teamId: 'my-team' });
+      await expectRefused(anonymizeUser(manager, 'other-manager-id'), 403, 'FORBIDDEN');
+    });
+
+    it('lets a manager anonymize their own account', async () => {
+      await anonymizeUser(manager, 'me');
+      expect(updateMock.mock.lastCall![0].where.id).toBe('manager-id');
+    });
+
+    it('lets the admin anonymize a manager', async () => {
+      await anonymizeUser(admin, 'other-manager-id');
+      expect(transactionMock).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['the admin itself', admin, 'me'],
+      ['a manager', manager, 'admin-id'],
+    ])('answers 403 when %s targets the admin account', async (_label, caller, id) => {
+      await expectRefused(anonymizeUser(caller, id), 403, 'FORBIDDEN');
+    });
+
+    it('answers 404 for a missing or already anonymized account', async () => {
+      await expectRefused(anonymizeUser(admin, 'ghost-id'), 404, 'NOT_FOUND');
+      expect(findUserMock.mock.lastCall![0].where).toEqual({ id: 'ghost-id', deletedAt: null });
+    });
+  });
+
+  describe('managed teams', () => {
+    it('answers 409 while the account still manages a team, before the transaction', async () => {
+      countTeamsMock.mockResolvedValue(1);
+      await expectRefused(anonymizeUser(admin, 'other-manager-id'), 409, 'CONFLICT');
+      expect(countTeamsMock).toHaveBeenCalledWith({ where: { managerId: 'other-manager-id' } });
+    });
+
+    it('answers 403, not 409, to a manager targeting another manager who manages a team', async () => {
+      countTeamsMock.mockResolvedValue(1);
+      await expectRefused(anonymizeUser(manager, 'other-manager-id'), 403, 'FORBIDDEN');
+      expect(countTeamsMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('persistence', () => {
+    it('clears the personal data and sets deletedAt', async () => {
+      await anonymizeUser(admin, 'member-id');
+
+      const { data } = updateMock.mock.lastCall![0];
+      expect(data).toEqual({
+        firstName: 'Utilisateur',
+        lastName: 'supprimé',
+        email: 'deleted-member-id@anonymized.invalid',
+        phoneNumber: null,
+        passwordHash: null,
+        microsoftId: null,
+        deletedAt: expect.any(Date),
+      });
+    });
+
+    it('removes the memberships and the reset links, and revokes the live refresh tokens, in one transaction', async () => {
+      await anonymizeUser(admin, 'member-id');
+
+      expect(deleteMembershipsMock).toHaveBeenCalledWith({ where: { userId: 'member-id' } });
+      expect(deleteResetTokensMock).toHaveBeenCalledWith({ where: { userId: 'member-id' } });
+      expect(revokeTokensMock).toHaveBeenCalledWith({
+        where: { userId: 'member-id', revokedAt: null },
+        data: { revokedAt: updateMock.mock.lastCall![0].data.deletedAt },
+      });
+      expect(transactionMock).toHaveBeenCalledOnce();
+      expect(transactionMock.mock.lastCall![0]).toHaveLength(4);
+    });
+
+    it('answers 404 when the account was anonymized concurrently (P2025)', async () => {
+      transactionMock.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Record to update not found', { code: 'P2025', clientVersion: 'test' }),
+      );
+      await expect(anonymizeUser(admin, 'member-id')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    });
+
+    it('rethrows an unexpected database error unchanged', async () => {
+      const error = new Error('database down');
+      transactionMock.mockRejectedValueOnce(error);
+      await expect(anonymizeUser(admin, 'member-id')).rejects.toBe(error);
+    });
+  });
+});
