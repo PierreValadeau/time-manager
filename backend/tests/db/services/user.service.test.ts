@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
-import { createUser, getUser, listUsers, updateUser } from '../../../src/services/user.service';
+import { anonymizeUser, createUser, getUser, listUsers, updateUser } from '../../../src/services/user.service';
 import { sendSetupLink } from '../../../src/services/mail.service';
 
 // Real database, only the mailer is mocked
@@ -267,3 +267,111 @@ describe('updateUser (PostgreSQL)', () => {
   });
 });
 
+describe('anonymizeUser (PostgreSQL)', () => {
+  const people = async () => {
+    const manager = await prisma.user.create({
+      data: { firstName: 'Nadia', lastName: 'Benali', email: 'nadia@trinity.com', role: 'manager' },
+    });
+    const camille = await prisma.user.create({
+      data: {
+        firstName: 'Camille',
+        lastName: 'Durand',
+        email: 'camille@trinity.com',
+        phoneNumber: '+33612345678',
+        passwordHash: 'hash',
+        microsoftId: 'ms-sub',
+      },
+    });
+    return { manager, camille };
+  };
+
+  it('clears the personal data, removes every membership and keeps the clock sessions', async () => {
+    const { manager, camille } = await people();
+    for (const name of ['Team A', 'Team B']) {
+      await prisma.team.create({ data: { name, managerId: manager.id, members: { create: { userId: camille.id } } } });
+    }
+    await prisma.clock.create({
+      data: { userId: camille.id, clockIn: new Date('2026-12-01T08:00:00Z'), clockOut: new Date('2026-12-01T16:00:00Z') },
+    });
+    await prisma.refreshToken.create({
+      data: { userId: camille.id, tokenHash: 'live', expiresAt: new Date(Date.now() + 86_400_000) },
+    });
+    await prisma.passwordResetToken.create({
+      data: { userId: camille.id, tokenHash: 'reset', expiresAt: new Date(Date.now() + 86_400_000) },
+    });
+
+    await anonymizeUser({ id: manager.id, role: 'manager' }, camille.id);
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: camille.id } })).toMatchObject({
+      firstName: 'Utilisateur',
+      lastName: 'supprimé',
+      email: `deleted-${camille.id}@anonymized.invalid`,
+      phoneNumber: null,
+      passwordHash: null,
+      microsoftId: null,
+      deletedAt: expect.any(Date),
+    });
+    expect(await prisma.teamMember.count({ where: { userId: camille.id } })).toBe(0);
+    expect(await prisma.clock.count({ where: { userId: camille.id } })).toBe(1);
+    expect(await prisma.refreshToken.findMany({ where: { userId: camille.id, revokedAt: null } })).toEqual([]);
+    expect(await prisma.passwordResetToken.count({ where: { userId: camille.id } })).toBe(0);
+  });
+
+  it('refuses with 409 a manager who still manages a team, and changes nothing', async () => {
+    const { manager, camille } = await people();
+    await prisma.team.create({
+      data: { name: 'Team A', managerId: manager.id, members: { create: [{ userId: manager.id }, { userId: camille.id }] } },
+    });
+
+    await expect(anonymizeUser(admin, manager.id)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: manager.id } })).toMatchObject({
+      email: 'nadia@trinity.com',
+      deletedAt: null,
+    });
+    expect(await prisma.teamMember.count({ where: { userId: manager.id } })).toBe(1);
+  });
+
+  it('waits for a team being assigned to the account, then refuses with 409', async () => {
+    const { manager } = await people();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let inserted!: () => void;
+    const teamWritten = new Promise<void>(resolve => { inserted = resolve; });
+
+    // Team insert left uncommitted: its FK check holds a lock on the manager row
+    const assignment = prisma.$transaction(async tx => {
+      await tx.team.create({ data: { name: 'Team late', managerId: manager.id } });
+      inserted();
+      await gate;
+    });
+    await teamWritten;
+
+    const anonymization = anonymizeUser(admin, manager.id).catch(e => e);
+    // Give the anonymization time to reach FOR UPDATE and block on the lock
+    await new Promise(resolve => setTimeout(resolve, 200));
+    release();
+    await assignment;
+
+    expect(await anonymization).toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: manager.id } })).deletedAt).toBeNull();
+  });
+
+  it('lets only one of two simultaneous anonymizations through, the other gets 404', async () => {
+    const { camille } = await people();
+
+    const results = await Promise.allSettled([anonymizeUser(admin, camille.id), anonymizeUser(admin, camille.id)]);
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ status: 404 });
+  });
+
+  it('answers 404 the second time: an anonymized account no longer exists for the API', async () => {
+    const { camille } = await people();
+
+    await anonymizeUser(admin, camille.id);
+
+    await expect(anonymizeUser(admin, camille.id)).rejects.toMatchObject({ status: 404 });
+  });
+});
