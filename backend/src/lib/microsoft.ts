@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 const AUTHORITY = 'https://login.microsoftonline.com';
 const SCOPE = 'openid profile email';
 const TOKEN_TIMEOUT_MS = 10_000;
+const MULTI_TENANT = new Set(['common', 'organizations', 'consumers']);
+const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type MicrosoftConfig = {
   clientId: string;
@@ -29,6 +31,10 @@ export function microsoftConfig(): MicrosoftConfig {
     throw new Error(
       'MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET and MICROSOFT_REDIRECT_URI must be set'
     );
+  }
+  // A GUID, not a domain name: readIdToken compares it with the token's tid
+  if (!MULTI_TENANT.has(tenantId) && !TENANT_GUID.test(tenantId)) {
+    throw new Error('MICROSOFT_TENANT_ID must be common, organizations, consumers or a tenant GUID');
   }
   return { clientId, clientSecret, tenantId, redirectUri };
 }
@@ -90,6 +96,10 @@ export function readIdToken(
     throw new MicrosoftAuthError('Id token issued for another application');
   if (typeof tid !== 'string' || iss !== `${AUTHORITY}/${tid}/v2.0`) {
     throw new MicrosoftAuthError('Unexpected id token issuer');
+  }
+  // Single-tenant setting (production): a token from any other tenant is refused
+  if (!MULTI_TENANT.has(config.tenantId) && tid.toLowerCase() !== config.tenantId.toLowerCase()) {
+    throw new MicrosoftAuthError('Id token from another tenant');
   }
   if (typeof exp !== 'number' || exp * 1000 <= now.getTime())
     throw new MicrosoftAuthError('Expired id token');

@@ -55,6 +55,19 @@ describe('microsoftConfig', () => {
     expect(() => microsoftConfig()).toThrow(/must be set/);
   });
 
+  it.each(['organizations', 'consumers', '11111111-2222-3333-4444-555555555555'])('accepts the tenant %s', tenant => {
+    stubAll();
+    vi.stubEnv('MICROSOFT_TENANT_ID', tenant);
+    expect(microsoftConfig().tenantId).toBe(tenant);
+  });
+
+  // The token's tid is a GUID: a domain name could never match it
+  it('throws for a tenant given as a domain name', () => {
+    stubAll();
+    vi.stubEnv('MICROSOFT_TENANT_ID', 'trinity.onmicrosoft.com');
+    expect(() => microsoftConfig()).toThrow(/tenant GUID/);
+  });
+
   it('throws when the redirect URI is not a URL', () => {
     stubAll();
     vi.stubEnv('MICROSOFT_REDIRECT_URI', 'not a url');
@@ -116,6 +129,21 @@ describe('readIdToken', () => {
     ['a sign-in name that is not an email', { preferred_username: 'jdupont' }, /sign-in email/],
   ])('rejects %s', (_label, override, message) => {
     expect(() => readIdToken(idToken({ ...validClaims, ...override }), config, attempt.nonce, NOW)).toThrow(message);
+  });
+
+  describe('with a single tenant configured', () => {
+    it('accepts a token from that tenant, whatever the case', () => {
+      const single = { ...config, tenantId: TID.toUpperCase() };
+      expect(readIdToken(idToken(validClaims), single, attempt.nonce, NOW).microsoftId).toBe('ms-sub-123');
+    });
+
+    it('refuses a token from another tenant', () => {
+      const other = '99999999-8888-7777-6666-555555555555';
+      const claims = { ...validClaims, tid: other, iss: `https://login.microsoftonline.com/${other}/v2.0` };
+      expect(() => readIdToken(idToken(claims), { ...config, tenantId: TID }, attempt.nonce, NOW)).toThrow(
+        /another tenant/
+      );
+    });
   });
 
   it('ignores the email claim, which another tenant can set freely', () => {
