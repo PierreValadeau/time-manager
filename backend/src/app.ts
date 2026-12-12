@@ -9,6 +9,7 @@ import userRoutes from './routes/user.routes';
 import userClockRoutes from './routes/userClock.routes';
 import authRoutes from './routes/auth.routes'; 
 import teamRoutes from './routes/team.routes'; 
+import reportRoutes from './routes/report.routes';
 
 const app = express();
 
@@ -29,6 +30,7 @@ app.use('/api/v1/clocks', clockRoutes);
 app.use('/api/v1/users/:id/clocks', userClockRoutes);
 app.use('/api/v1/auth', authRoutes); 
 app.use('/api/v1/teams', teamRoutes); 
+app.use('/api/v1/reports', reportRoutes);
 
 // Toujours en dernier : 404 puis gestionnaire d'erreurs
 app.use(notFound);

@@ -3,14 +3,15 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import prisma from '../../../src/lib/prisma';
 import { verifyPassword } from '../../../src/lib/password';
 import { verifyAccessToken } from '../../../src/lib/jwt';
-import { login, refresh, logout, getMe } from '../../../src/services/auth.service';
+import { login, refresh, logout, getMe, loginWithMicrosoft } from '../../../src/services/auth.service';
+import { Prisma } from '@prisma/client';
 import { userSelect } from '../../../src/services/user.service'; 
 
 // No database: Prisma is mocked. bcrypt is mocked too.
 // $transaction runs its callback with the same mocked client as tx
 vi.mock('../../../src/lib/prisma', () => {
   const db = {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), updateMany: vi.fn() },
     refreshToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   };
@@ -28,6 +29,7 @@ const createTokenMock = prisma.refreshToken.create as unknown as Mock;
 const findTokenMock = prisma.refreshToken.findUnique as unknown as Mock;
 const revokeTokenMock = prisma.refreshToken.updateMany as unknown as Mock;
 const verifyPasswordMock = verifyPassword as unknown as Mock;
+const updateUsersMock = prisma.user.updateMany as unknown as Mock;
 
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -233,3 +235,91 @@ describe('getMe', () => {
     await expect(getMe('001')).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED', message: 'Session absente ou expirée' })
   })
 })
+
+
+describe('loginWithMicrosoft', () => {
+  const identity = { microsoftId: 'ms-sub-123', email: input.email };
+  const msUser = { ...dbUser, passwordHash: undefined, microsoftId: null as string | null };
+  const forbidden = { status: 403, code: 'FORBIDDEN' };
+  // Answers by lookup key, so a test cannot leave queued values to the next one
+  const lookups = (byMicrosoftId: unknown, byEmail: unknown = null) =>
+    findUniqueMock.mockImplementation(async ({ where }: { where: Record<string, string> }) =>
+      'microsoftId' in where ? byMicrosoftId : byEmail
+    );
+
+  beforeEach(() => {
+    updateUsersMock.mockResolvedValue({ count: 1 });
+  });
+
+  it('opens a session for an account already linked, without looking at the email', async () => {
+    lookups({ ...msUser, microsoftId: 'ms-sub-123' });
+    const { user, accessToken, refreshToken } = await loginWithMicrosoft(identity);
+
+    expect(findUniqueMock).toHaveBeenCalledTimes(1);
+    expect(findUniqueMock.mock.calls[0][0].where).toEqual({ microsoftId: 'ms-sub-123' });
+    expect(updateUsersMock).not.toHaveBeenCalled();
+    expect(verifyAccessToken(accessToken)).toEqual({ id: '001', role: 'employee' });
+    expect(createTokenMock.mock.lastCall![0].data.tokenHash).toBe(sha256(refreshToken));
+    expect(user).toEqual({
+      id: '001', firstName: 'Test', lastName: 'Testy', email: input.email,
+      phoneNumber: null, role: 'employee',
+      createdAt: dbUser.createdAt, updatedAt: dbUser.updatedAt,
+      teams: [{ id: 't1', name: 'Team A' }],
+    });
+  });
+
+  it('links the Microsoft id on the first sign-in, found by email', async () => {
+    lookups(null, msUser);
+    await loginWithMicrosoft(identity);
+
+    expect(findUniqueMock.mock.calls[1][0].where).toEqual({ email: input.email });
+    expect(updateUsersMock).toHaveBeenCalledWith({
+      where: { id: '001', microsoftId: null, deletedAt: null },
+      data: { microsoftId: 'ms-sub-123' },
+    });
+  });
+
+  it('answers 403 when no account has this email (no self sign-up)', async () => {
+    lookups(null, null);
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+    expect(createTokenMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 for an anonymised account', async () => {
+    lookups(null, { ...msUser, deletedAt: new Date() });
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+    expect(updateUsersMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 for an anonymised account found by Microsoft id', async () => {
+    lookups({ ...msUser, microsoftId: 'ms-sub-123', deletedAt: new Date() });
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+  });
+
+  it('answers 403 when the account is linked to another Microsoft account', async () => {
+    lookups(null, { ...msUser, microsoftId: 'other-sub' });
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+    expect(updateUsersMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 when a concurrent sign-in linked the account first', async () => {
+    lookups(null, msUser);
+    updateUsersMock.mockResolvedValue({ count: 0 });
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+    expect(createTokenMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 when this Microsoft id was linked to another account meanwhile', async () => {
+    lookups(null, msUser);
+    updateUsersMock.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' })
+    );
+    await expect(loginWithMicrosoft(identity)).rejects.toMatchObject(forbidden);
+  });
+
+  it('lets other database errors through', async () => {
+    lookups(null, msUser);
+    updateUsersMock.mockRejectedValue(new Error('connection lost'));
+    await expect(loginWithMicrosoft(identity)).rejects.toThrow('connection lost');
+  });
+});
