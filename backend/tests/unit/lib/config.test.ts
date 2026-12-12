@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   anomalyThresholdHours,
   appTimezone,
-  getFrontendUrl,
+  frontendUrl,
   lateToleranceMinutes,
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
@@ -139,18 +139,24 @@ describe('weeklyReferenceMinutes', () => {
   });
 });
 
-describe('getFrontendUrl', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+describe('frontendUrl', () => {
+  it('reads FRONTEND_URL', () => {
+    vi.stubEnv('FRONTEND_URL', 'http://front.test');
+    expect(frontendUrl()).toBe('http://front.test');
   });
 
-  it('returns the URL without trailing slashes', () => {
-    vi.stubEnv('FRONTEND_URL', 'http://localhost:5173//');
-    expect(getFrontendUrl()).toBe('http://localhost:5173');
+  // The links append /reset-password: a trailing slash would give //reset-password
+  it('strips the trailing slashes', () => {
+    vi.stubEnv('FRONTEND_URL', 'http://front.test//');
+    expect(frontendUrl()).toBe('http://front.test');
   });
 
-  it.each(['', 'not a url'])('throws for %j', value => {
+  it.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['not a URL', 'not a url'],
+  ])('throws when the variable is %s', (_label, value) => {
     vi.stubEnv('FRONTEND_URL', value);
-    expect(() => getFrontendUrl()).toThrow(/FRONTEND_URL/);
+    expect(() => frontendUrl()).toThrow('FRONTEND_URL');
   });
 });

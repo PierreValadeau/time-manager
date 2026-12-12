@@ -6,7 +6,7 @@ import { isManagerOfEmployee, isSelf, managedTeamIds, resolveUserId, type Caller
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from '../schemas/user.schema';
 import { generateToken, hashToken } from '../lib/token';
 import { escapeLike } from '../lib/escapeLike';
-import { getFrontendUrl } from '../lib/config';
+import { frontendUrl } from '../lib/config';
 
 // Roles each caller may assign (contract, section 2); admin is never assignable
 const CREATABLE_ROLES: Record<UserRole, UserRole[]> = {
@@ -65,8 +65,7 @@ export async function createUser(actor: Caller, input: CreateUserInput) {
     throw new AppError(403, 'FORBIDDEN', `Vous ne pouvez pas créer un utilisateur de rôle ${input.role}`);
   }
 
-  // Before any write: a bad FRONTEND_URL must not leave a half-created account
-  const frontendUrl = getFrontendUrl();
+  const baseUrl = frontendUrl();
 
   // The raw token is only sent in the link; the database keeps its SHA-256 hash
   const token = generateToken(); 
@@ -94,7 +93,7 @@ export async function createUser(actor: Caller, input: CreateUserInput) {
   // The user exists now: a mail failure must not turn into a 500 (a retry would hit a 409).
   // The user can still get a new link through "forgot password"
   try {
-    await sendSetupLink(user.email, `${frontendUrl}/reset-password?token=${token}`);
+    await sendSetupLink(user.email, `${baseUrl}/reset-password?token=${token}`);
   } catch (err) {
     // Never log the link: it carries the token
     console.error(`[mail] Setup link not sent to user ${user.id}`, err);
