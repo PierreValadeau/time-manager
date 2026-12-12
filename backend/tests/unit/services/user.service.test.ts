@@ -16,8 +16,8 @@ vi.mock('../../../src/lib/prisma', () => ({
     teamMember: { findFirst: vi.fn(), deleteMany: vi.fn() },
     refreshToken: { updateMany: vi.fn() },
     passwordResetToken: { deleteMany: vi.fn() },
-    // Batch form: the operations are already started, the mock only waits for them
-    $transaction: vi.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock('../../../src/services/mail.service', () => ({ sendSetupLink: vi.fn() }));
@@ -690,12 +690,14 @@ describe('anonymizeUser', () => {
   const revokeTokensMock = prisma.refreshToken.updateMany as unknown as Mock;
   const deleteResetTokensMock = prisma.passwordResetToken.deleteMany as unknown as Mock;
   const transactionMock = prisma.$transaction as unknown as Mock;
+  const queryRawMock = prisma.$queryRaw as unknown as Mock;
 
   // Rejects with the given status and writes nothing
   const expectRefused = async (promise: Promise<unknown>, status: number, code: string) => {
     await expect(promise).rejects.toMatchObject({ status, code });
-    expect(transactionMock).not.toHaveBeenCalled();
     expect(updateMock).not.toHaveBeenCalled();
+    expect(deleteMembershipsMock).not.toHaveBeenCalled();
+    expect(revokeTokensMock).not.toHaveBeenCalled();
   };
 
   beforeEach(() => {
@@ -705,15 +707,18 @@ describe('anonymizeUser', () => {
     findMembershipMock.mockResolvedValue(null);
     countTeamsMock.mockResolvedValue(0);
     updateMock.mockResolvedValue({ id: 'whatever' });
+    // Interactive transaction: the callback runs on the same mocked client
+    transactionMock.mockImplementation((fn: (tx: typeof prisma) => unknown) => fn(prisma));
+    queryRawMock.mockImplementation(async (_sql: TemplateStringsArray, id: string) => [{ id }]);
   });
 
   describe('access', () => {
     it('resolves "me" and lets an employee anonymize their own account', async () => {
       await anonymizeUser(employee, 'me');
-      expect(updateMock.mock.lastCall![0].where).toEqual({ id: 'employee-id', deletedAt: null });
+      expect(updateMock.mock.lastCall![0].where).toEqual({ id: 'employee-id' });
     });
 
-    it("answers 403 to an employee targeting someone else, before any lookup", async () => {
+    it('answers 403 to an employee targeting someone else, before any lookup', async () => {
       await expectRefused(anonymizeUser(employee, 'member-id'), 403, 'FORBIDDEN');
       expect(findUserMock).not.toHaveBeenCalled();
     });
@@ -721,7 +726,7 @@ describe('anonymizeUser', () => {
     it('lets a manager anonymize an employee of one of their teams', async () => {
       findMembershipMock.mockResolvedValue({ teamId: 'my-team' });
       await anonymizeUser(manager, 'member-id');
-      expect(transactionMock).toHaveBeenCalledOnce();
+      expect(updateMock).toHaveBeenCalledOnce();
     });
 
     it('answers 403 to a manager targeting an employee outside their teams', async () => {
@@ -740,7 +745,7 @@ describe('anonymizeUser', () => {
 
     it('lets the admin anonymize a manager', async () => {
       await anonymizeUser(admin, 'other-manager-id');
-      expect(transactionMock).toHaveBeenCalledOnce();
+      expect(updateMock).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -750,14 +755,15 @@ describe('anonymizeUser', () => {
       await expectRefused(anonymizeUser(caller, id), 403, 'FORBIDDEN');
     });
 
-    it('answers 404 for a missing or already anonymized account', async () => {
+    it('answers 404 for a missing or already anonymized account, before the transaction', async () => {
       await expectRefused(anonymizeUser(admin, 'ghost-id'), 404, 'NOT_FOUND');
       expect(findUserMock.mock.lastCall![0].where).toEqual({ id: 'ghost-id', deletedAt: null });
+      expect(transactionMock).not.toHaveBeenCalled();
     });
   });
 
   describe('managed teams', () => {
-    it('answers 409 while the account still manages a team, before the transaction', async () => {
+    it('answers 409 while the account still manages a team, before any write', async () => {
       countTeamsMock.mockResolvedValue(1);
       await expectRefused(anonymizeUser(admin, 'other-manager-id'), 409, 'CONFLICT');
       expect(countTeamsMock).toHaveBeenCalledWith({ where: { managerId: 'other-manager-id' } });
@@ -767,6 +773,15 @@ describe('anonymizeUser', () => {
       countTeamsMock.mockResolvedValue(1);
       await expectRefused(anonymizeUser(manager, 'other-manager-id'), 403, 'FORBIDDEN');
       expect(countTeamsMock).not.toHaveBeenCalled();
+    });
+
+    it('locks the account row (FOR UPDATE) before counting its teams', async () => {
+      await anonymizeUser(admin, 'other-manager-id');
+
+      const [sql, id] = queryRawMock.mock.calls[0];
+      expect(sql.join('')).toContain('FOR UPDATE');
+      expect(id).toBe('other-manager-id');
+      expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(countTeamsMock.mock.invocationCallOrder[0]);
     });
   });
 
@@ -789,21 +804,19 @@ describe('anonymizeUser', () => {
     it('removes the memberships and the reset links, and revokes the live refresh tokens, in one transaction', async () => {
       await anonymizeUser(admin, 'member-id');
 
+      expect(transactionMock).toHaveBeenCalledOnce();
       expect(deleteMembershipsMock).toHaveBeenCalledWith({ where: { userId: 'member-id' } });
       expect(deleteResetTokensMock).toHaveBeenCalledWith({ where: { userId: 'member-id' } });
       expect(revokeTokensMock).toHaveBeenCalledWith({
         where: { userId: 'member-id', revokedAt: null },
         data: { revokedAt: updateMock.mock.lastCall![0].data.deletedAt },
       });
-      expect(transactionMock).toHaveBeenCalledOnce();
-      expect(transactionMock.mock.lastCall![0]).toHaveLength(4);
     });
 
-    it('answers 404 when the account was anonymized concurrently (P2025)', async () => {
-      transactionMock.mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('Record to update not found', { code: 'P2025', clientVersion: 'test' }),
-      );
-      await expect(anonymizeUser(admin, 'member-id')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    it('answers 404 when the account was anonymized concurrently (locked row gone)', async () => {
+      queryRawMock.mockResolvedValue([]);
+      await expectRefused(anonymizeUser(admin, 'member-id'), 404, 'NOT_FOUND');
+      expect(countTeamsMock).not.toHaveBeenCalled();
     });
 
     it('rethrows an unexpected database error unchanged', async () => {

@@ -332,6 +332,41 @@ describe('anonymizeUser (PostgreSQL)', () => {
     expect(await prisma.teamMember.count({ where: { userId: manager.id } })).toBe(1);
   });
 
+  it('waits for a team being assigned to the account, then refuses with 409', async () => {
+    const { manager } = await people();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let inserted!: () => void;
+    const teamWritten = new Promise<void>(resolve => { inserted = resolve; });
+
+    // Team insert left uncommitted: its FK check holds a lock on the manager row
+    const assignment = prisma.$transaction(async tx => {
+      await tx.team.create({ data: { name: 'Team late', managerId: manager.id } });
+      inserted();
+      await gate;
+    });
+    await teamWritten;
+
+    const anonymization = anonymizeUser(admin, manager.id).catch(e => e);
+    // Give the anonymization time to reach FOR UPDATE and block on the lock
+    await new Promise(resolve => setTimeout(resolve, 200));
+    release();
+    await assignment;
+
+    expect(await anonymization).toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: manager.id } })).deletedAt).toBeNull();
+  });
+
+  it('lets only one of two simultaneous anonymizations through, the other gets 404', async () => {
+    const { camille } = await people();
+
+    const results = await Promise.allSettled([anonymizeUser(admin, camille.id), anonymizeUser(admin, camille.id)]);
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ status: 404 });
+  });
+
   it('answers 404 the second time: an anonymized account no longer exists for the API', async () => {
     const { camille } = await people();
 

@@ -283,42 +283,35 @@ export async function anonymizeUser(actor: Caller, id: string): Promise<void> {
     if (!(await isManagerOfEmployee(actor, userId))) throw forbidden();
   }
 
-  // Checked before the transaction, so a refusal changes nothing
-  const managedTeams = await prisma.team.count({ where: { managerId: userId } });
-  if (managedTeams > 0) {
-    throw new AppError(
-      409,
-      'CONFLICT',
-      "Ce compte gère encore une équipe : elle doit d'abord être réattribuée"
-    );
-  }
-
   const now = new Date();
-  try {
-    // All or nothing: a half-done anonymization must not leave a membership or a live token
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: userId, deletedAt: null },
-        data: {
-          firstName: 'Utilisateur',
-          lastName: 'supprimé',
-          email: anonymizedEmail(userId),
-          phoneNumber: null,
-          passwordHash: null,
-          microsoftId: null,
-          deletedAt: now,
-        },
-        select: { id: true },
-      }),
-      prisma.teamMember.deleteMany({ where: { userId } }),
-      prisma.refreshToken.updateMany({
-        where: { userId, revokedAt: null },
-        data: { revokedAt: now },
-      }),
-      prisma.passwordResetToken.deleteMany({ where: { userId } }),
-    ]);
-  } catch (err) {
-    if (isRecordNotFound(err)) throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
-    throw err;
-  }
+  // All or nothing: a half-done anonymization must not leave a membership or a live token
+  await prisma.$transaction(async tx => {
+    // FOR UPDATE waits for a team write in progress on this account (FK lock), so the count sees it
+    const [locked] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+    if (!locked) throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+
+    // Checked before any write, so a refusal changes nothing
+    const managedTeams = await tx.team.count({ where: { managerId: userId } });
+    if (managedTeams > 0) {
+      throw new AppError(409, 'CONFLICT', "Ce compte gère encore une équipe : elle doit d'abord être réattribuée");
+    }
+
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        firstName: 'Utilisateur',
+        lastName: 'supprimé',
+        email: anonymizedEmail(userId),
+        phoneNumber: null,
+        passwordHash: null,
+        microsoftId: null,
+        deletedAt: now,
+      },
+      select: { id: true },
+    });
+    await tx.teamMember.deleteMany({ where: { userId } });
+    await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
+  });
 }

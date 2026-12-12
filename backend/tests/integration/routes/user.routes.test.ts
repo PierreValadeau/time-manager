@@ -16,7 +16,8 @@ vi.mock('../../../src/lib/prisma', () => ({ default: {
   teamMember: { findFirst: vi.fn(), deleteMany: vi.fn() },
   refreshToken: { updateMany: vi.fn() },
   passwordResetToken: { deleteMany: vi.fn() },
-  $transaction: vi.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 } }));
 vi.mock('../../../src/services/mail.service', () => ({ sendSetupLink: vi.fn() }));
 
@@ -452,13 +453,15 @@ describe('DELETE /api/v1/users/:id', () => {
     );
     updateMock.mockResolvedValue({ id: OTHER_ID });
     countTeamsMock.mockResolvedValue(0);
+    transactionMock.mockImplementation((fn: (tx: typeof prisma) => unknown) => fn(prisma));
+    (prisma.$queryRaw as unknown as Mock).mockResolvedValue([{ id: OTHER_ID }]);
     findMembershipMock.mockResolvedValue(null);
   });
 
   it('answers 401 without session', async () => {
     const res = await deleteUser(null, 'me');
     expect(res.status).toBe(401);
-    expect(transactionMock).not.toHaveBeenCalled();
+    expect(findUserMock).not.toHaveBeenCalled();
   });
 
   it('answers 400 when the id is neither "me" nor a UUID v4, before any lookup', async () => {
@@ -484,7 +487,7 @@ describe('DELETE /api/v1/users/:id', () => {
     const res = await deleteUser('admin', OTHER_ID);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('CONFLICT');
-    expect(transactionMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("answers 204 without body and keeps the admin's cookies when anonymizing someone else", async () => {

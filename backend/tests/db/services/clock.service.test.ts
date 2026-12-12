@@ -14,6 +14,16 @@ beforeEach(async () => {
 });
 
 describe('toggleClock (PostgreSQL)', () => {
+  it('refuses with 401 an anonymized account, whose access token can still be valid', async () => {
+    await prisma.user.update({ where: { id: userId }, data: { deletedAt: new Date() } });
+
+    await expect(toggleClock(userId, new Date('2026-10-07T08:00:00Z'), THRESHOLD_HOURS)).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHENTICATED',
+    });
+    expect(await prisma.clock.count({ where: { userId } })).toBe(0);
+  });
+
   it('opens then closes a session', async () => {
     const opened = await toggleClock(userId, new Date('2026-10-07T08:00:00Z'), THRESHOLD_HOURS);
     const closed = await toggleClock(userId, new Date('2026-10-07T12:00:00Z'), THRESHOLD_HOURS);
