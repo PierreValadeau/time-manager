@@ -1,8 +1,9 @@
 import type { RequestHandler } from 'express';
+import type { ClockHistoryQuery } from '../schemas/clock.schema';
 import type { ListTeamsQuery, TeamSummaryQuery } from '../schemas/team.schema';
 import AppError from '../errors/AppError';
 import { anomalyThresholdHours, appTimezone } from '../lib/config';
-import { createTeam, listTeams, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, getTeamSummary } from '../services/team.service';
+import { createTeam, listTeams, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, getTeamSummary, listTeamSessions } from '../services/team.service';
 
 // POST /teams
 export const createTeamHandler: RequestHandler = async (req, res) => {
@@ -88,4 +89,20 @@ export const teamSummaryHandler: RequestHandler<{ id: string }> = async (req, re
     timezone: appTimezone(),
   });
   res.json(summary);
+};
+
+// GET /teams/:id/clocks
+export const teamClocksHandler: RequestHandler<{ id: string }> = async (req, res) => {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'Authentification requise');
+  }
+
+  // Parsed by validate() with clockHistoryQuerySchema: Express cannot type that itself
+  const filters = req.query as unknown as ClockHistoryQuery;
+  const result = await listTeamSessions(req.user, req.params.id, filters, {
+    now: new Date(),
+    anomalyThresholdHours: anomalyThresholdHours(),
+    timezone: appTimezone(),
+  });
+  res.json(result);
 };

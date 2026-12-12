@@ -6,12 +6,14 @@ import {
   getTeamHandler,
   listTeamsHandler,
   removeTeamMemberHandler,
+  teamClocksHandler,
   teamSummaryHandler,
   updateTeamHandler,
 } from '../controllers/team.controller';
 import { authenticate, requireRole } from '../middlewares/auth';
 import { userLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
+import { clockHistoryQuerySchema } from '../schemas/clock.schema';
 import { idParamSchema } from '../schemas/common.schema';
 import {
   createTeamSchema,
@@ -42,6 +44,15 @@ router.get(
   requireRole('manager', 'admin'),
   validate({ params: idParamSchema, query: teamSummaryQuerySchema }),
   teamSummaryHandler
+);
+
+router.get(
+  '/:id/clocks',
+  authenticate,
+  userLimiter,
+  requireRole('manager', 'admin'),
+  validate({ params: idParamSchema, query: clockHistoryQuerySchema }),
+  teamClocksHandler
 );
 
 router.put(

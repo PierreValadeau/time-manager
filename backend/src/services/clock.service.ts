@@ -151,16 +151,19 @@ export type HistoryOptions = {
   timezone: string;
 };
 
-// GET /users/:id/clocks: paginated, most recent first
+// GET /users/:id/clocks (one user) and GET /teams/:id/clocks (its members): paginated, most recent first
 export async function listSessions(
-  userId: string,
+  userIds: string | string[],
   filters: ClockHistoryQuery,
   options: HistoryOptions
 ): Promise<Paginated<SessionDto>> {
   const { from, to, status, page, limit } = filters;
   const { now, anomalyThresholdHours, timezone } = options;
 
-  const where: Prisma.ClockWhereInput = { userId, clockIn: clockInRange(from, to, timezone) };
+  const where: Prisma.ClockWhereInput = {
+    userId: typeof userIds === 'string' ? userIds : { in: userIds },
+    clockIn: clockInRange(from, to, timezone),
+  };
   const orderBy: Prisma.ClockOrderByWithRelationInput[] = [{ clockIn: 'desc' }, { id: 'desc' }];
   const skip = (page - 1) * limit;
   const toDto = (clock: Clock) => toSessionDto(clock, now, anomalyThresholdHours);
