@@ -7,6 +7,7 @@ import AuthProvider from '../../../src/auth/AuthProvider';
 import { LOGIN_PATH } from '../../../src/auth/guards';
 import type { User } from '../../../src/auth/auth-context';
 import { queryClient } from '../../../src/lib/queryClient';
+import { MICROSOFT_ERROR_MESSAGES } from '../../../src/auth/microsoft-errors';
 import LoginPage, { FORGOT_PASSWORD_PATH, MICROSOFT_LOGIN_URL } from '../../../src/pages/LoginPage';
 import { expectNoA11yViolations } from '../components/ui/axe';
 
@@ -173,5 +174,28 @@ describe('LoginPage: submission', () => {
     await fillAndSubmit('lea@trinity.market', 'secret');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connexion impossible pour le moment');
+  });
+});
+
+
+describe('LoginPage: Microsoft sign-in errors', () => {
+  it.each(Object.entries(MICROSOFT_ERROR_MESSAGES))('shows the message for ?erreur=%s', async (code, message) => {
+    renderLogin(`${LOGIN_PATH}?erreur=${code}`);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getAllByRole('alert').some((region) => region.textContent === message)).toBe(true);
+    await expectNoA11yViolations(document.body);
+  });
+
+  it('shows the generic message for an unknown code', async () => {
+    renderLogin(`${LOGIN_PATH}?erreur=autre`);
+    expect(await screen.findByText(MICROSOFT_ERROR_MESSAGES.microsoft)).toBeInTheDocument();
+  });
+
+  it('shows no message without ?erreur', async () => {
+    renderLogin();
+    await screen.findByRole('heading', { level: 1, name: 'Connexion' });
+    for (const message of Object.values(MICROSOFT_ERROR_MESSAGES)) {
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    }
   });
 });

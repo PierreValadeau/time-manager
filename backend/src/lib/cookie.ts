@@ -28,3 +28,15 @@ export const refreshCookieOptions: CookieOptions = {
 export const clearAccessCookieOptions = accessCookieBase;
 export const clearRefreshCookieOptions = refreshCookieBase;
 
+
+// state, nonce and PKCE verifier between /auth/microsoft and its callback.
+// Lax, not strict: the callback is a navigation coming from Microsoft's site
+export const MICROSOFT_LOGIN_COOKIE = 'ms_login';
+const microsoftLoginCookieBase: CookieOptions = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'lax',
+    path: '/api/v1/auth/microsoft',
+};
+export const microsoftLoginCookieOptions: CookieOptions = { ...microsoftLoginCookieBase, maxAge: 10 * 60 * 1000 };
+export const clearMicrosoftLoginCookieOptions = microsoftLoginCookieBase;

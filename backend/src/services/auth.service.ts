@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 import AppError from '../errors/AppError';
 import { hashPassword, verifyPassword } from '../lib/password';
@@ -6,6 +6,7 @@ import { signAccessToken } from '../lib/jwt';
 import { hashToken, generateToken, REFRESH_TOKEN_TTL_MS } from '../lib/token'; 
 import { toFullUser, userSelect } from './user.service';
 import type { LoginInput } from '../schemas/auth.schema';
+import type { MicrosoftIdentity } from '../lib/microsoft';
 
 
 // db: pass the transaction client (tx) to write inside a transaction, defaults to prisma
@@ -47,6 +48,48 @@ export async function login({ email, password }: LoginInput) {
         refreshToken: await issueRefreshToken(user.id),
         user: toFullUser(profile), 
     }; 
+}
+
+const microsoftForbidden = () =>
+    new AppError(403, 'FORBIDDEN', 'Aucun compte ne correspond à ce compte Microsoft');
+
+const isMicrosoftIdTaken = (err: unknown) =>
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+
+// GET /auth/microsoft/callback: the identity was already checked by lib/microsoft.ts
+export async function loginWithMicrosoft({ microsoftId, email }: MicrosoftIdentity) {
+    const select = { ...userSelect, deletedAt: true, microsoftId: true };
+
+    // Already linked: the Microsoft id decides, the email is not used any more
+    let user = await prisma.user.findUnique({ where: { microsoftId }, select });
+
+    if (!user) {
+        user = await prisma.user.findUnique({ where: { email }, select });
+        // Linked to another Microsoft account: never switch it silently
+        if (!user || user.deletedAt || user.microsoftId) throw microsoftForbidden();
+
+        try {
+            // microsoftId: null in the filter: of two concurrent first sign-ins, only one links
+            const linked = await prisma.user.updateMany({
+                where: { id: user.id, microsoftId: null, deletedAt: null },
+                data: { microsoftId },
+            });
+            if (linked.count !== 1) throw microsoftForbidden();
+            user = { ...user, microsoftId };
+        } catch (err) {
+            if (isMicrosoftIdTaken(err)) throw microsoftForbidden();
+            throw err;
+        }
+    }
+
+    const { deletedAt, microsoftId: linkedId, ...profile } = user;
+    if (deletedAt || linkedId !== microsoftId) throw microsoftForbidden();
+
+    return {
+        accessToken: signAccessToken({ id: user.id, role: user.role }),
+        refreshToken: await issueRefreshToken(user.id),
+        user: toFullUser(profile),
+    };
 }
 
 // POST /auth/refresh
