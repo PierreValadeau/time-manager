@@ -23,6 +23,16 @@ vulnerabilities:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: tar 7.5.22 bundled in the npm CLI, fixed in tar 8 that no npm release ships yet
     expired_at: 2026-12-31
+  - id: CVE-2026-140118
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: tar 7.5.22 bundled in the npm CLI, fixed in tar 8 that no npm release ships yet
+    expired_at: 2026-12-31
+  - id: CVE-2026-140119
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: tar 7.5.22 bundled in the npm CLI, fixed in tar 8 that no npm release ships yet
+    expired_at: 2026-12-31
   - id: CVE-2026-140231
     paths:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
