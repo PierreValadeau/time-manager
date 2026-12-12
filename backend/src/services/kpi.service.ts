@@ -31,7 +31,12 @@ export type PeriodOptions = {
   anomalyThresholdHours: number;
 };
 
-export type OvertimeOptions = PeriodOptions & {
+// createdAt: weeks starting before the local day of account creation are not counted
+export type WeekOptions = PeriodOptions & {
+  createdAt?: Date;
+};
+
+export type OvertimeOptions = WeekOptions & {
   weeklyReferenceMinutes: number;
 };
 
@@ -123,10 +128,14 @@ export type WeekTotal = {
 // Shared by overtime and the team averages, so both cover the same weeks
 export function finishedWeekTotals(
   sessions: ClockSession[],
-  options: PeriodOptions
+  options: WeekOptions
 ): { weeks: WeekTotal[]; skipped: SkippedWeek[] } {
-  const { from, to, timezone, now, anomalyThresholdHours } = options;
-  const weeks = completeWeeks(from, to, timezone, now);
+  const { from, to, timezone, now, anomalyThresholdHours, createdAt } = options;
+  const createdDay =
+    createdAt && DateTime.fromJSDate(createdAt, { zone: timezone }).startOf('day').toJSDate();
+  const weeks = completeWeeks(from, to, timezone, now).filter(
+    week => !createdDay || weekStart(week, timezone) >= createdDay
+  );
   const summary = summarizeSessions(sessions, {
     groupBy: 'week',
     timezone,
@@ -244,14 +253,8 @@ export function computeTeamAverages(
 
   const result = members.map(({ userId, firstName, lastName, sessions, createdAt }) => {
     const days = finishedDayTotals(sessions, options);
-    // Accounts are often created on the first morning: compare with the local day of creation
-    const createdDay = createdAt && DateTime.fromJSDate(createdAt, { zone: options.timezone }).startOf('day').toJSDate();
     // No worked day in the period (leave, new hire): no weekly average rather than 0
-    const weeks = days.length
-      ? finishedWeekTotals(sessions, options).weeks.filter(
-          w => !createdDay || weekStart(w.week, options.timezone) >= createdDay
-        )
-      : [];
+    const weeks = days.length ? finishedWeekTotals(sessions, { ...options, createdAt }).weeks : [];
     const dayMinutes = days.reduce((sum, d) => sum + d.workedMinutes, 0);
     const weekMinutes = weeks.reduce((sum, w) => sum + w.workedMinutes, 0);
 
@@ -288,4 +291,65 @@ export function aggregatePunctuality(
 export function aggregateOvertime(items: { overtimeMinutes: number | null }[]): number | null {
   const values = items.map(i => i.overtimeMinutes).filter((v): v is number => v !== null);
   return values.length ? values.reduce((sum, v) => sum + v, 0) : null;
+}
+
+export type ReportEmployee = {
+  userId: string;
+  createdAt: Date;
+  sessions: ClockSession[];
+};
+
+export type ReportTeam = {
+  teamId: string;
+  name: string;
+  memberIds: string[];
+};
+
+export type ReportOptions = OvertimeOptions & Omit<PunctualityOptions, 'timezone'>;
+
+export type TeamKpis = {
+  teamId: string;
+  name: string;
+  punctualityRate: number | null;
+  overtimeMinutes: number | null;
+};
+
+export type KpiReport = {
+  employees: number;
+  punctualityRate: number | null;
+  overtimeMinutes: number | null;
+  byTeam: TeamKpis[];
+};
+
+// Computed once per employee, then aggregated: a member of two teams counts once globally
+export function computeReport(
+  teams: ReportTeam[],
+  employees: ReportEmployee[],
+  options: ReportOptions
+): KpiReport {
+  const kpis = new Map(
+    employees.map(({ userId, createdAt, sessions }) => [
+      userId,
+      {
+        ...computePunctuality(sessions, options),
+        overtimeMinutes: computeOvertime(sessions, { ...options, createdAt }).overtimeMinutes,
+      },
+    ])
+  );
+  const all = [...kpis.values()];
+
+  return {
+    employees: kpis.size,
+    punctualityRate: aggregatePunctuality(all).rate,
+    overtimeMinutes: aggregateOvertime(all),
+    byTeam: teams.map(({ teamId, name, memberIds }) => {
+      const members = memberIds.flatMap(id => kpis.get(id) ?? []);
+      return {
+        teamId,
+        name,
+        punctualityRate: aggregatePunctuality(members).rate,
+        overtimeMinutes: aggregateOvertime(members),
+      };
+    }),
+  };
 }
