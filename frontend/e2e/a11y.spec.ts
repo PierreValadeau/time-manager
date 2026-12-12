@@ -13,6 +13,7 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
   { name: 'Connexion', path: '/connexion', session: 'anonymous' },
   { name: 'Accueil', path: '/', session: 'employee' },
   { name: 'Mes heures', path: '/mes-heures', session: 'employee', ready: page => page.getByRole('table') },
+  { name: 'Mon équipe', path: '/equipe', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Page introuvable', path: '/page-inexistante', session: 'employee' },
 ];
 
@@ -87,6 +88,47 @@ async function mockApi(page: Page, session: Session) {
     route.fulfill({ json: { data: [], meta: { page: 1, limit: 1, total: 1 } } }),
   );
   await page.route('**/api/v1/users/me/clocks/summary?*', route => route.fulfill({ json: fakeSummary(route.request().url()) }));
+  // Manager dashboard: one managed team, one session to correct, a "-" to explain
+  const managerId = fakeUser('manager').id;
+  const person = (id: string, firstName: string) => ({ id, firstName, lastName: 'Durand' });
+  await page.route('**/api/v1/teams?*', route =>
+    route.fulfill({
+      json: {
+        data: [{ id: 'team-1', name: 'Support N1', description: null, manager: person(managerId, 'Camille'), memberCount: 2 }],
+        meta: { page: 1, limit: 100, total: 1 },
+      },
+    }),
+  );
+  await page.route('**/api/v1/teams/team-1/summary?*', route =>
+    route.fulfill({
+      json: {
+        teamId: 'team-1',
+        averageDailyMinutes: 438,
+        averageWeeklyMinutes: null,
+        members: [
+          { userId: 'u1', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110 },
+          { userId: 'u2', firstName: 'Lina', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/reports?*', route =>
+    route.fulfill({
+      json: {
+        scope: { teamId: 'team-1', employees: 2 },
+        kpis: { punctualityRate: { value: 91.4, unit: 'percent' }, overtimeMinutes: { value: 75, unit: 'minutes' } },
+      },
+    }),
+  );
+  await page.route('**/api/v1/teams/team-1/clocks?*', route => {
+    const clockIn = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    route.fulfill({
+      json: {
+        data: [{ id: 'c1', userId: 'u1', clockIn, clockOut: null, workedMinutes: null, status: 'anomaly', user: person('u1', 'Bruno') }],
+        meta: { page: 1, limit: 100, total: 1 },
+      },
+    });
+  });
   // A visitor gets 401 on both: the app then shows the login page
   await page.route('**/api/v1/auth/refresh', route => route.fulfill(UNAUTHORIZED));
   await page.route('**/api/v1/auth/me', route =>
