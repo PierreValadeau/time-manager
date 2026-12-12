@@ -26,4 +26,10 @@ describe('NAV_ITEMS', () => {
     expect(paths(navItemsFor('manager'))).toContain('/mes-heures');
     expect(paths(navItemsFor('admin'))).not.toContain('/mes-heures');
   });
+
+  it('shows "Mon équipe" to the manager and the admin, not to an employee', () => {
+    expect(paths(navItemsFor('manager'))).toContain('/equipe');
+    expect(paths(navItemsFor('admin'))).toContain('/equipe');
+    expect(paths(navItemsFor('employee'))).not.toContain('/equipe');
+  });
 });
