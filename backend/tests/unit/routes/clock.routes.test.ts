@@ -60,6 +60,8 @@ beforeEach(() => {
   findFirstMock.mockResolvedValue(null);
   updateManyMock.mockResolvedValue({ count: 1 });
   createMock.mockImplementation(({ data }) => Promise.resolve(dbClock(data.userId, data.clockIn)));
+  // Account check of toggleClock: active by default
+  queryRawMock.mockResolvedValue([{ deleted_at: null }]);
 });
 
 afterEach(() => {
@@ -103,6 +105,16 @@ describe('POST /api/v1/clocks: access', () => {
 });
 
 describe('POST /api/v1/clocks: toggle', () => {
+  it('answers 401 to an account anonymized while its access token is still valid', async () => {
+    queryRawMock.mockResolvedValue([{ deleted_at: new Date('2026-10-07T15:00:00Z') }]);
+
+    const res = await postClock('employee');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
   it('answers 201 with the new session when clocking in', async () => {
     const res = await postClock('employee');
 

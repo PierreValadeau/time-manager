@@ -1,7 +1,8 @@
 import type { RequestHandler } from 'express';
-import type { ListTeamsQuery } from '../schemas/team.schema';
+import type { ListTeamsQuery, TeamSummaryQuery } from '../schemas/team.schema';
 import AppError from '../errors/AppError';
-import { createTeam, listTeams, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember } from '../services/team.service';
+import { anomalyThresholdHours, appTimezone } from '../lib/config';
+import { createTeam, listTeams, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, getTeamSummary } from '../services/team.service';
 
 // POST /teams
 export const createTeamHandler: RequestHandler = async (req, res) => {
@@ -71,4 +72,20 @@ export const removeTeamMemberHandler: RequestHandler<{ id: string, userId: strin
 
   await removeTeamMember(req.user, req.params.id, req.params.userId);
   res.sendStatus(204);
+};
+
+// GET /teams/:id/summary
+export const teamSummaryHandler: RequestHandler<{ id: string }> = async (req, res) => {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'Authentification requise');
+  }
+
+  // Parsed by validate() with teamSummaryQuerySchema: Express cannot type that itself
+  const query = req.query as unknown as TeamSummaryQuery;
+  const summary = await getTeamSummary(req.user, req.params.id, query, {
+    now: new Date(),
+    anomalyThresholdHours: anomalyThresholdHours(),
+    timezone: appTimezone(),
+  });
+  res.json(summary);
 };

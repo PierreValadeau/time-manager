@@ -1,9 +1,11 @@
 import { createBrowserRouter } from 'react-router';
 import Layout from './components/Layout';
-import { LOGIN_PATH, RequireAuth } from './auth/guards';
+import { CLOCKING_ROLES } from './auth/auth-context';
+import { LOGIN_PATH, RequireAuth, RequireRole } from './auth/guards';
 import type { RouteHandle } from './lib/page-title';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
+import MyHoursPage from './pages/MyHoursPage';
 import NotFoundPage from './pages/NotFoundPage';
 
 // Manager pages go under <RequireRole roles={MANAGER_ROLES} />, inside the layout
@@ -16,6 +18,12 @@ export const router = createBrowserRouter([
         element: <Layout />,
         children: [
           { index: true, element: <HomePage />, handle: { title: 'Accueil' } satisfies RouteHandle },
+          {
+            element: <RequireRole roles={CLOCKING_ROLES} />,
+            children: [
+              { path: 'mes-heures', element: <MyHoursPage />, handle: { title: 'Mes heures' } satisfies RouteHandle },
+            ],
+          },
           { path: '*', element: <NotFoundPage />, handle: { title: 'Page introuvable' } satisfies RouteHandle },
         ],
       },

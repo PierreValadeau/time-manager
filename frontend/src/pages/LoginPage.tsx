@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation } from 'react-router';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
 import { ClockIcon, WindowsLogoIcon } from '@phosphor-icons/react';
 import { useAuth } from '../auth/auth-context';
 import { LOGIN_PATH, type LoginLocationState } from '../auth/guards';
+import { microsoftErrorMessage } from '../auth/microsoft-errors';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { APP_NAME, usePageTitle } from '../lib/page-title';
@@ -12,6 +13,18 @@ import './LoginPage.css';
 // Full page navigation: the backend redirects to Microsoft, then back to the app (KAN-19)
 export const MICROSOFT_LOGIN_URL = '/api/v1/auth/microsoft';
 export const FORGOT_PASSWORD_PATH = '/mot-de-passe-oublie';
+
+// Region mounted empty, then filled: screen readers often skip a live region inserted already filled
+function useMicrosoftError(): { hasError: boolean; message: string } {
+  const [searchParams] = useSearchParams();
+  const code = searchParams.get('erreur');
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setMessage(microsoftErrorMessage(code)), 0);
+    return () => clearTimeout(timer);
+  }, [code]);
+  return { hasError: code !== null, message };
+}
 
 // Loose check, the backend has the final word
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -143,6 +156,7 @@ function LoginPage() {
   const auth = useAuth();
   const redirectTo = useRedirectTarget();
   const time = useCurrentTime();
+  const microsoftError = useMicrosoftError();
 
   if (auth.status === 'authenticated') {
     return <Navigate to={redirectTo} replace />;
@@ -170,6 +184,8 @@ function LoginPage() {
           <h1>{title}</h1>
           <p className="text-muted">Utilisez votre compte Trinity Market. Les comptes sont créés par votre manager.</p>
         </div>
+
+        {microsoftError.hasError && <Alert tone="error">{microsoftError.message}</Alert>}
 
         <a href={MICROSOFT_LOGIN_URL} className="btn btn-secondary btn-block">
           <WindowsLogoIcon size={18} aria-hidden="true" />

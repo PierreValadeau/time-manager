@@ -11,9 +11,13 @@ import { ACCESS_TOKEN_COOKIE, signAccessToken } from '../../../src/lib/jwt';
 // with only the database and the mailer mocked
 vi.mock('../../../src/lib/prisma', () => ({ default: {
   user: { create: vi.fn(), findMany: vi.fn(), count: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-  team: { findMany: vi.fn() },
+  team: { findMany: vi.fn(), count: vi.fn() },
   // isManagerOfEmployee (scope.service)
-  teamMember: { findFirst: vi.fn() },
+  teamMember: { findFirst: vi.fn(), deleteMany: vi.fn() },
+  refreshToken: { updateMany: vi.fn() },
+  passwordResetToken: { deleteMany: vi.fn() },
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 } }));
 vi.mock('../../../src/services/mail.service', () => ({ sendSetupLink: vi.fn() }));
 
@@ -432,3 +436,87 @@ describe('GET and PUT /api/v1/users/:id', () => {
   });
 });
 
+describe('DELETE /api/v1/users/:id', () => {
+  const countTeamsMock = prisma.team.count as unknown as Mock;
+  const transactionMock = prisma.$transaction as unknown as Mock;
+
+  const deleteUser = async (role: 'employee' | 'manager' | 'admin' | null, id: string) => {
+    const headers: Record<string, string> = role ? { cookie: cookieFor(role) } : {};
+    const res = await fetch(`${baseUrl}/api/v1/users/${id}`, { method: 'DELETE', headers });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null, cookies: res.headers.getSetCookie() };
+  };
+
+  beforeEach(() => {
+    findUserMock.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === MISSING_ID ? null : { role: 'employee' },
+    );
+    updateMock.mockResolvedValue({ id: OTHER_ID });
+    countTeamsMock.mockResolvedValue(0);
+    transactionMock.mockImplementation((fn: (tx: typeof prisma) => unknown) => fn(prisma));
+    (prisma.$queryRaw as unknown as Mock).mockResolvedValue([{ id: OTHER_ID }]);
+    findMembershipMock.mockResolvedValue(null);
+  });
+
+  it('answers 401 without session', async () => {
+    const res = await deleteUser(null, 'me');
+    expect(res.status).toBe(401);
+    expect(findUserMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 when the id is neither "me" nor a UUID v4, before any lookup', async () => {
+    const res = await deleteUser('admin', 'not-a-uuid');
+    expect(res.status).toBe(400);
+    expect(findUserMock).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 to an employee targeting someone else's account", async () => {
+    const res = await deleteUser('employee', OTHER_ID);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('answers 404 for a missing account', async () => {
+    const res = await deleteUser('admin', MISSING_ID);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('answers 409 while the account still manages a team', async () => {
+    countTeamsMock.mockResolvedValue(1);
+    const res = await deleteUser('admin', OTHER_ID);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it("answers 204 without body and keeps the admin's cookies when anonymizing someone else", async () => {
+    const res = await deleteUser('admin', OTHER_ID);
+    expect(res.status).toBe(204);
+    expect(res.body).toBeNull();
+    expect(res.cookies).toEqual([]);
+  });
+
+  it('keeps the cookies of a manager whose own anonymization is refused with 409', async () => {
+    findUserMock.mockResolvedValue({ role: 'manager' });
+    countTeamsMock.mockResolvedValue(1);
+
+    const res = await deleteUser('manager', 'me');
+
+    expect(res.status).toBe(409);
+    expect(res.cookies).toEqual([]);
+  });
+
+  it('clears both session cookies when the caller anonymizes their own account', async () => {
+    const res = await deleteUser('employee', 'me');
+
+    expect(res.status).toBe(204);
+    expect(res.cookies).toHaveLength(2);
+    expect(res.cookies).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(new RegExp(`^${ACCESS_TOKEN_COOKIE}=;.*Path=/;`)),
+        expect.stringMatching(/^refresh_token=;.*Path=\/api\/v1\/auth;/),
+      ]),
+    );
+  });
+});

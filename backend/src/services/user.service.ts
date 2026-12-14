@@ -1,12 +1,18 @@
 import { Prisma, type UserRole } from '@prisma/client';
-import prisma from '../lib/prisma';
 import AppError from '../errors/AppError';
-import { sendSetupLink } from './mail.service';
-import { isManagerOfEmployee, isSelf, managedTeamIds, resolveUserId, type Caller } from './scope.service';
-import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from '../schemas/user.schema';
-import { generateToken, hashToken } from '../lib/token';
 import { escapeLike } from '../lib/escapeLike';
 import { frontendUrl } from '../lib/config';
+import prisma from '../lib/prisma';
+import { generateToken, hashToken } from '../lib/token';
+import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from '../schemas/user.schema';
+import { sendSetupLink } from './mail.service';
+import {
+  isManagerOfEmployee,
+  isSelf,
+  managedTeamIds,
+  resolveUserId,
+  type Caller,
+} from './scope.service';
 
 // Roles each caller may assign (contract, section 2); admin is never assignable
 const CREATABLE_ROLES: Record<UserRole, UserRole[]> = {
@@ -62,14 +68,18 @@ export const toReducedUser = ({ id, firstName, lastName, role }: UserRecord) => 
 
 export async function createUser(actor: Caller, input: CreateUserInput) {
   if (!CREATABLE_ROLES[actor.role].includes(input.role)) {
-    throw new AppError(403, 'FORBIDDEN', `Vous ne pouvez pas créer un utilisateur de rôle ${input.role}`);
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      `Vous ne pouvez pas créer un utilisateur de rôle ${input.role}`
+    );
   }
 
   const baseUrl = frontendUrl();
 
   // The raw token is only sent in the link; the database keeps its SHA-256 hash
-  const token = generateToken(); 
-  const tokenHash = hashToken(token); 
+  const token = generateToken();
+  const tokenHash = hashToken(token);
 
   let user: UserRecord;
   try {
@@ -104,7 +114,10 @@ export async function createUser(actor: Caller, input: CreateUserInput) {
 }
 
 // GET /users filters
-function userListWhere(actor: Caller, { search, role, teamId }: ListUsersQuery): Prisma.UserWhereInput {
+function userListWhere(
+  actor: Caller,
+  { search, role, teamId }: ListUsersQuery
+): Prisma.UserWhereInput {
   const where: Prisma.UserWhereInput = { deletedAt: null };
 
   if (role) {
@@ -123,7 +136,8 @@ function userListWhere(actor: Caller, { search, role, teamId }: ListUsersQuery):
     ];
 
     // Email is hidden from managers outside their teams: searching it would leak it
-    if (actor.role === 'admin') searchFields.push({ email: { contains: pattern, mode: 'insensitive' } });
+    if (actor.role === 'admin')
+      searchFields.push({ email: { contains: pattern, mode: 'insensitive' } });
 
     where.OR = searchFields;
   }
@@ -234,4 +248,62 @@ export async function updateUser(actor: Caller, id: string, input: UpdateUserInp
   }
 
   return toFullUser(updatedUser);
+}
+
+// .invalid is reserved (RFC 2606): no mail can ever reach it, and the id keeps it unique
+const anonymizedEmail = (userId: string) => `deleted-${userId}@anonymized.invalid`;
+
+// DELETE /users/:id: anonymization, the clock sessions are kept
+export async function anonymizeUser(actor: Caller, id: string): Promise<void> {
+  const userId = resolveUserId(actor, id);
+  const self = isSelf(actor, userId);
+
+  if (!self && actor.role === 'employee') throw forbidden();
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId, deletedAt: null },
+    select: { role: true },
+  });
+  if (!user) throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+
+  // The admin account is the only one that manages roles: it can never be removed, not even by itself
+  if (user.role === 'admin') throw forbidden();
+
+  if (!self && actor.role !== 'admin') {
+    // Only the admin anonymizes a manager
+    if (user.role !== 'employee') throw forbidden();
+    if (!(await isManagerOfEmployee(actor, userId))) throw forbidden();
+  }
+
+  const now = new Date();
+  // All or nothing: a half-done anonymization must not leave a membership or a live token
+  await prisma.$transaction(async tx => {
+    // FOR UPDATE waits for a team write in progress on this account (FK lock), so the count sees it
+    const [locked] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+    if (!locked) throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+
+    // Checked before any write, so a refusal changes nothing
+    const managedTeams = await tx.team.count({ where: { managerId: userId } });
+    if (managedTeams > 0) {
+      throw new AppError(409, 'CONFLICT', "Ce compte gère encore une équipe : elle doit d'abord être réattribuée");
+    }
+
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        firstName: 'Utilisateur',
+        lastName: 'supprimé',
+        email: anonymizedEmail(userId),
+        phoneNumber: null,
+        passwordHash: null,
+        microsoftId: null,
+        deletedAt: now,
+      },
+      select: { id: true },
+    });
+    await tx.teamMember.deleteMany({ where: { userId } });
+    await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
+  });
 }

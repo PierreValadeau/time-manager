@@ -68,6 +68,31 @@ beforeEach(() => {
 });
 
 describe('toggleClock', () => {
+  beforeEach(() => {
+    queryRawMock.mockResolvedValue([{ deleted_at: null }]);
+  });
+
+  it('locks the account row (FOR SHARE) before looking for the open session', async () => {
+    findFirstMock.mockResolvedValue(null);
+
+    await toggleClock(USER_ID, NOW, 14);
+
+    expect(queryRawMock.mock.calls[0][0].join('')).toContain('FOR SHARE');
+    expect(queryRawMock.mock.calls[0].slice(1)).toEqual([USER_ID]);
+    expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(findFirstMock.mock.invocationCallOrder[0]);
+  });
+
+  it.each([
+    ['an anonymized account', [{ deleted_at: new Date('2026-10-07T15:00:00Z') }]],
+    ['a missing account', []],
+  ])('answers 401 to %s and writes nothing', async (_label, rows) => {
+    queryRawMock.mockResolvedValue(rows);
+
+    await expect(toggleClock(USER_ID, NOW, 14)).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateManyMock).not.toHaveBeenCalled();
+  });
+
   it('clocks in at server time without an open session', async () => {
     findFirstMock.mockResolvedValue(null);
 

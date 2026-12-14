@@ -3,12 +3,20 @@ import type { ClockSession } from '../../../src/services/hours.service';
 import {
   aggregateOvertime,
   aggregatePunctuality,
+  averageMinutes,
   completeWeeks,
   computeOvertime,
   computePunctuality,
+  computeReport,
+  computeTeamAverages,
+  finishedDayTotals,
+  finishedWeekTotals,
   punctualityRate,
   type OvertimeOptions,
+  type PeriodOptions,
   type PunctualityOptions,
+  type ReportOptions,
+  type TeamMemberSessions,
 } from '../../../src/services/kpi.service';
 
 const TZ = 'Europe/Paris';
@@ -451,5 +459,366 @@ describe('aggregateOvertime', () => {
   it('returns null when no user has a value', () => {
     expect(aggregateOvertime([{ overtimeMinutes: null }, { overtimeMinutes: null }])).toBeNull();
     expect(aggregateOvertime([])).toBeNull();
+  });
+});
+
+const periodOptions = (overrides: Partial<PeriodOptions> = {}): PeriodOptions => ({
+  from: '2026-10-01',
+  to: '2026-10-31',
+  timezone: TZ,
+  now: NOW,
+  anomalyThresholdHours: 14,
+  ...overrides,
+});
+
+describe('finishedDayTotals', () => {
+  it('leaves out a day mixing a normal session and an anomaly', () => {
+    const sessions = [
+      worked('2026-10-05T06:00:00Z', 240),
+      session('2026-10-05T11:00:00Z', '2026-10-06T05:00:00Z'),
+      worked('2026-10-06T07:00:00Z', 480),
+    ];
+    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480 }]);
+  });
+
+  it('returns the minutes of each worked day', () => {
+    const sessions = [
+      worked('2026-10-05T07:00:00Z', 240),
+      worked('2026-10-05T12:00:00Z', 210),
+      worked('2026-10-06T07:00:00Z', 480),
+    ];
+    expect(finishedDayTotals(sessions, periodOptions())).toEqual([
+      { day: '2026-10-05', workedMinutes: 450 },
+      { day: '2026-10-06', workedMinutes: 480 },
+    ]);
+  });
+
+  it('leaves out a day still containing an open session', () => {
+    // Monday 5 October 22:00 in Paris: open since 18:00, not an anomaly yet
+    const now = new Date('2026-10-05T20:00:00Z');
+    const sessions = [worked('2026-10-05T06:00:00Z', 240), session('2026-10-05T16:00:00Z', null)];
+    expect(finishedDayTotals(sessions, periodOptions({ now }))).toEqual([]);
+  });
+
+  it('leaves out today, even with closed sessions only', () => {
+    // NOW is Tuesday 3 November 13:00 in Paris
+    const sessions = [worked('2026-11-02T07:00:00Z', 480), worked('2026-11-03T07:00:00Z', 240)];
+    const options = periodOptions({ from: '2026-11-01', to: '2026-11-30' });
+    expect(finishedDayTotals(sessions, options)).toEqual([{ day: '2026-11-02', workedMinutes: 480 }]);
+  });
+
+  it('uses the local day for today', () => {
+    // Monday 2 November 00:30 in Paris, still Sunday in UTC: Sunday is over
+    const now = new Date('2026-11-01T23:30:00Z');
+    const sessions = [worked('2026-11-01T21:00:00Z', 20)]; // Sunday 22:00 local
+    expect(finishedDayTotals(sessions, periodOptions({ from: '2026-11-01', to: '2026-11-30', now }))).toEqual([
+      { day: '2026-11-01', workedMinutes: 20 },
+    ]);
+  });
+
+  it('leaves out a day with only an anomaly session', () => {
+    const sessions = [session('2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'), worked('2026-10-06T07:00:00Z', 480)];
+    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480 }]);
+  });
+
+  it('keeps only the days of [from, to]', () => {
+    const sessions = [worked('2026-09-30T07:00:00Z', 60), worked('2026-10-01T07:00:00Z', 120)];
+    expect(finishedDayTotals(sessions, periodOptions({ to: '2026-10-01' }))).toEqual([
+      { day: '2026-10-01', workedMinutes: 120 },
+    ]);
+  });
+});
+
+describe('finishedWeekTotals', () => {
+  it('counts a complete week without any clock as 0', () => {
+    expect(finishedWeekTotals(days(W41, 420), periodOptions())).toEqual({
+      weeks: [
+        { week: '2026-W41', workedMinutes: 2100 },
+        { week: '2026-W42', workedMinutes: 0 },
+        { week: '2026-W43', workedMinutes: 0 },
+      ],
+      skipped: [],
+    });
+  });
+
+  it('skips the same weeks as computeOvertime', () => {
+    const sessions = [
+      ...days(W41.slice(0, 4), 600),
+      session('2026-10-09T07:00:00Z', '2026-10-10T07:00:00Z'), // anomaly
+      ...days(W42, 480),
+    ];
+    const weeks = finishedWeekTotals(sessions, periodOptions());
+    const overtime = computeOvertime(sessions, overtimeOptions());
+    expect(weeks.skipped).toEqual([{ week: '2026-W41', reason: 'anomaly' }]);
+    expect(weeks.skipped).toEqual(overtime.skipped);
+    expect(weeks.weeks.map((w) => w.week)).toEqual(overtime.weeks.map((w) => w.week));
+  });
+});
+
+describe('averageMinutes', () => {
+  it('rounds to the nearest minute', () => {
+    expect(averageMinutes(1001, 2)).toBe(501); // 500.5
+    expect(averageMinutes(1000, 3)).toBe(333);
+    expect(averageMinutes(2000, 3)).toBe(667);
+  });
+
+  it('returns null when nothing was counted', () => {
+    expect(averageMinutes(0, 0)).toBeNull();
+  });
+});
+
+describe('computeTeamAverages', () => {
+  const member = (userId: string, sessions: ClockSession[]): TeamMemberSessions => ({
+    userId,
+    firstName: `First ${userId}`,
+    lastName: `Last ${userId}`,
+    sessions,
+  });
+
+  it('averages each member over their finished worked days and counted weeks', () => {
+    const result = computeTeamAverages([member('a', days(W41, 420))], periodOptions());
+    expect(result).toEqual({
+      averageDailyMinutes: 420,
+      // W41 2100, W42 0, W43 0
+      averageWeeklyMinutes: 700,
+      members: [
+        {
+          userId: 'a',
+          firstName: 'First a',
+          lastName: 'Last a',
+          averageDailyMinutes: 420,
+          averageWeeklyMinutes: 700,
+        },
+      ],
+    });
+  });
+
+  it('pools the days of every member, unlike an average of averages', () => {
+    // a: 5 days of 480; b: 1 day of 240. Average of averages would be 360
+    const options = periodOptions({ from: '2026-10-05', to: '2026-10-11' });
+    const result = computeTeamAverages(
+      [member('a', days(W41, 480)), member('b', days(['2026-10-05'], 240))],
+      options,
+    );
+    expect(result.averageDailyMinutes).toBe(440); // 2640 / 6
+    expect(result.members.map((m) => m.averageDailyMinutes)).toEqual([480, 240]);
+  });
+
+  it('gives no weekly average to a member without any worked day, and leaves them out of the team', () => {
+    const b = [...days(W41, 420), ...days(W42, 420)];
+    const result = computeTeamAverages([member('a', []), member('b', b)], periodOptions({ to: '2026-10-18' }));
+    expect(result.members[0]).toMatchObject({ averageDailyMinutes: null, averageWeeklyMinutes: null });
+    // 4200 / 2, not 4200 / 4 with two empty weeks for a
+    expect(result.averageWeeklyMinutes).toBe(2100);
+  });
+
+  it('does not count the weeks starting before the account was created', () => {
+    // Created Wednesday 7 October: W41 is partial for b, only W42 counts
+    const b = { ...member('b', days(W42, 420)), createdAt: new Date('2026-10-07T08:00:00Z') };
+    const a = [...days(W41, 420), ...days(W42, 420)];
+    const result = computeTeamAverages([member('a', a), b], periodOptions({ to: '2026-10-18' }));
+    expect(result.members.map((m) => m.averageWeeklyMinutes)).toEqual([2100, 2100]);
+    // 6300 / 3 weeks, not 6300 / 4 with an empty W41 for b
+    expect(result.averageWeeklyMinutes).toBe(2100);
+  });
+
+  it('counts the week of an account created during its Monday', () => {
+    // Monday 5 October 09:00 in Paris, the first morning
+    const b = { ...member('b', days(W41, 420)), createdAt: new Date('2026-10-05T07:00:00Z') };
+    const result = computeTeamAverages([b], periodOptions({ to: '2026-10-11' }));
+    expect(result.members[0].averageWeeklyMinutes).toBe(2100);
+  });
+
+  it('does not count the week of an account created on its Sunday evening', () => {
+    // Sunday 11 October 23:30 in Paris: W41 started before the creation day
+    const b = { ...member('b', days(W42, 420)), createdAt: new Date('2026-10-11T21:30:00Z') };
+    const result = computeTeamAverages([b], periodOptions({ to: '2026-10-18' }));
+    expect(result.members[0].averageWeeklyMinutes).toBe(2100);
+  });
+
+  it('pools the counted weeks of every member', () => {
+    // a: W41 skipped (anomaly), W42 2400; b: W41 2100, W42 2100
+    const a = [
+      ...days(W41.slice(0, 4), 600),
+      session('2026-10-09T07:00:00Z', '2026-10-10T07:00:00Z'),
+      ...days(W42, 480),
+    ];
+    const b = [...days(W41, 420), ...days(W42, 420)];
+    const result = computeTeamAverages([member('a', a), member('b', b)], periodOptions({ to: '2026-10-18' }));
+    expect(result.members.map((m) => m.averageWeeklyMinutes)).toEqual([2400, 2100]);
+    // 6600 / 3, not (2400 + 2100) / 2 = 2250
+    expect(result.averageWeeklyMinutes).toBe(2200);
+  });
+
+  it('ignores partial weeks at the edges of the period', () => {
+    // Thursday 1 and Friday 2 October belong to week 40, cut by from
+    const result = computeTeamAverages(
+      [member('a', days(['2026-10-01', '2026-10-02'], 600))],
+      periodOptions({ to: '2026-10-11' }),
+    );
+    expect(result.members[0]).toMatchObject({ averageDailyMinutes: 600, averageWeeklyMinutes: 0 }); // W41 only, empty
+  });
+
+  it('leaves out the current week and today', () => {
+    // NOW is Tuesday 3 November: Monday counts as a day, week 45 is not finished
+    const result = computeTeamAverages(
+      [member('a', [worked('2026-11-02T07:00:00Z', 480), worked('2026-11-03T07:00:00Z', 120)])],
+      periodOptions({ from: '2026-11-02', to: '2026-11-08' }),
+    );
+    expect(result).toMatchObject({ averageDailyMinutes: 480, averageWeeklyMinutes: null });
+  });
+
+  it('skips a finished week still containing an open session, for days and weeks', () => {
+    // Monday 12 October 01:00 in Paris, open since Sunday 22:00
+    const now = new Date('2026-10-11T23:00:00Z');
+    const sessions = [...days(W41, 480), session('2026-10-11T20:00:00Z', null)];
+    const result = computeTeamAverages(
+      [member('a', sessions)],
+      periodOptions({ from: '2026-10-05', to: '2026-10-11', now }),
+    );
+    expect(result).toMatchObject({ averageDailyMinutes: 480, averageWeeklyMinutes: null });
+  });
+
+  it('counts real durations across the switch to winter time', () => {
+    // Sunday 25 October 00:00 -> 06:00 local is 7 hours
+    const result = computeTeamAverages(
+      [member('a', [session('2026-10-24T22:00:00Z', '2026-10-25T05:00:00Z')])],
+      periodOptions({ from: '2026-10-19', to: '2026-10-25' }),
+    );
+    expect(result).toMatchObject({ averageDailyMinutes: 420, averageWeeklyMinutes: 420 });
+  });
+
+  it('rounds the averages to whole minutes', () => {
+    const sessions = [worked('2026-10-05T07:00:00Z', 400), worked('2026-10-06T07:00:00Z', 401)];
+    const result = computeTeamAverages([member('a', sessions)], periodOptions({ to: '2026-10-07' }));
+    expect(result.averageDailyMinutes).toBe(401); // 400.5
+  });
+
+  it('keeps a member without data, with null averages', () => {
+    // No complete week before 7 October
+    const result = computeTeamAverages(
+      [member('a', days(['2026-10-05'], 480)), member('b', [])],
+      periodOptions({ to: '2026-10-07' }),
+    );
+    expect(result.members[1]).toEqual({
+      userId: 'b',
+      firstName: 'First b',
+      lastName: 'Last b',
+      averageDailyMinutes: null,
+      averageWeeklyMinutes: null,
+    });
+    expect(result.averageDailyMinutes).toBe(480);
+  });
+
+  it('keeps the order of the members it receives', () => {
+    const result = computeTeamAverages([member('z', []), member('a', [])], periodOptions());
+    expect(result.members.map((m) => m.userId)).toEqual(['z', 'a']);
+  });
+
+  it('returns nulls for an empty team', () => {
+    expect(computeTeamAverages([], periodOptions())).toEqual({
+      averageDailyMinutes: null,
+      averageWeeklyMinutes: null,
+      members: [],
+    });
+  });
+});
+
+describe('computeOvertime: account creation', () => {
+  // Only W41 and W42 are complete in this period
+  const options = (createdAt: string) =>
+    overtimeOptions({ from: '2026-10-05', to: '2026-10-18', createdAt: new Date(createdAt) });
+
+  it('counts the week of an account created on its Monday at 9:00', () => {
+    // Monday 5 October 09:00 in Paris; 2 × 37 h
+    const sessions = [...days(W41, 444), ...days(W42, 444)];
+    const result = computeOvertime(sessions, options('2026-10-05T07:00:00Z'));
+    expect(result.weeks.map(w => w.week)).toEqual(['2026-W41', '2026-W42']);
+    expect(result.overtimeMinutes).toBe(240);
+  });
+
+  it('does not count the week of an account created on a Wednesday', () => {
+    const sessions = [...days(W41.slice(2), 600), ...days(W42, 444)];
+    const result = computeOvertime(sessions, options('2026-10-07T08:00:00Z'));
+    expect(result.weeks.map(w => w.week)).toEqual(['2026-W42']);
+    expect(result.overtimeMinutes).toBe(120);
+  });
+
+  it('does not report as skipped an anomaly week before the creation day', () => {
+    // 24 h session on Tuesday 6 October: anomaly, but W41 is before the account anyway
+    const sessions = [session('2026-10-06T07:00:00Z', '2026-10-07T07:00:00Z'), ...days(W42, 420)];
+    const result = computeOvertime(sessions, options('2026-10-07T08:00:00Z'));
+    expect(result.skipped).toEqual([]);
+    expect(result.weeks.map(w => w.week)).toEqual(['2026-W42']);
+  });
+
+  it('returns null when no week is left after the creation day', () => {
+    const sessions = days(W42.slice(2), 600);
+    const result = computeOvertime(sessions, options('2026-10-14T08:00:00Z'));
+    expect(result).toEqual({ overtimeMinutes: null, weeks: [], skipped: [] });
+  });
+});
+
+describe('computeReport', () => {
+  const OLD = new Date('2026-01-01T00:00:00Z');
+  const options = (overrides: Partial<ReportOptions> = {}): ReportOptions => ({
+    ...overtimeOptions({ from: '2026-10-05', to: '2026-10-11' }),
+    workdayStartMinutes: 540,
+    lateToleranceMinutes: 5,
+    ...overrides,
+  });
+  // 07:00 UTC is 09:00 in Paris: on time; 08:00 UTC is late
+  const onTime = (dates: string[], minutes: number) => days(dates, minutes);
+  const late = (dates: string[], minutes: number) => dates.map(d => worked(`${d}T08:00:00Z`, minutes));
+
+  it('counts an employee of two teams once globally and once in each team', () => {
+    const employees = [
+      { userId: 'a', createdAt: OLD, sessions: onTime(W41, 480) }, // 5/5 on time, 300 overtime
+      { userId: 'b', createdAt: OLD, sessions: late(W41, 420) }, // 0/5, no overtime
+    ];
+    const teams = [
+      { teamId: 't1', name: 'Support', memberIds: ['a', 'b'] },
+      { teamId: 't2', name: 'Ventes', memberIds: ['a'] },
+    ];
+    expect(computeReport(teams, employees, options())).toEqual({
+      employees: 2,
+      punctualityRate: 50,
+      overtimeMinutes: 300,
+      byTeam: [
+        { teamId: 't1', name: 'Support', punctualityRate: 50, overtimeMinutes: 300 },
+        { teamId: 't2', name: 'Ventes', punctualityRate: 100, overtimeMinutes: 300 },
+      ],
+    });
+  });
+
+  it('computes the rate from summed days, not an average of rates', () => {
+    const employees = [
+      { userId: 'a', createdAt: OLD, sessions: onTime(W41, 420) }, // 5/5
+      { userId: 'b', createdAt: OLD, sessions: late(['2026-10-05'], 420) }, // 0/1
+    ];
+    const report = computeReport([], employees, options());
+    // 5 / 6 = 83.3, not (100 + 0) / 2
+    expect(report.punctualityRate).toBe(83.3);
+    expect(report.byTeam).toEqual([]);
+  });
+
+  it('skips the weeks before the account creation in the overtime', () => {
+    const employees = [
+      { userId: 'a', createdAt: new Date('2026-10-07T08:00:00Z'), sessions: onTime(W41.slice(2), 900) },
+    ];
+    const report = computeReport([{ teamId: 't1', name: 'Support', memberIds: ['a'] }], employees, options());
+    expect(report.overtimeMinutes).toBeNull();
+    expect(report.punctualityRate).toBe(100);
+  });
+
+  it('returns null values when there is nothing to measure', () => {
+    const teams = [{ teamId: 't1', name: 'Vide', memberIds: [] }];
+    // Period still running: no finished week, no worked day
+    expect(computeReport(teams, [], options({ now: new Date('2026-10-07T12:00:00Z') }))).toEqual({
+      employees: 0,
+      punctualityRate: null,
+      overtimeMinutes: null,
+      byTeam: [{ teamId: 't1', name: 'Vide', punctualityRate: null, overtimeMinutes: null }],
+    });
   });
 });

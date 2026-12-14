@@ -64,6 +64,12 @@ const PAIRS: [string, string, number, string][] = [
   ['color-error', 'color-surface', UI, 'invalid field outline'],
   ['color-accent', 'color-bg', UI, 'focus ring'],
   ['color-accent', 'color-surface', UI, 'focus ring in a card'],
+  ['color-accent', 'color-surface', UI, 'progress meter fill in a card'],
+  ['color-accent', 'color-neutral-800', UI, 'progress meter fill against its track'],
+  ['color-accent-600', 'color-surface', UI, 'bar chart bars in a card'],
+  ['color-text', 'color-surface', UI, 'bar chart target line in a card'],
+  ['color-text', 'color-accent-600', UI, 'bar chart target line across a bar'],
+  ['color-neutral-300', 'color-surface', TEXT, 'bar chart values, unselected period option'],
 ];
 
 describe('AA contrast', () => {

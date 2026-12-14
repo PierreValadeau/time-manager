@@ -52,6 +52,13 @@ export async function toggleClock(
 ): Promise<ToggleResult> {
   try {
     return await prisma.$transaction(async tx => {
+      // The access JWT outlives an anonymization (15 min); FOR SHARE waits for a running one
+      const [account] = await tx.$queryRaw<{ deleted_at: Date | null }[]>`
+        SELECT deleted_at FROM users WHERE id = ${userId}::uuid FOR SHARE`;
+      if (!account || account.deleted_at) {
+        throw new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
+      }
+
       const open = await tx.clock.findFirst({ where: { userId, clockOut: null } });
 
       // updateMany is a single UPDATE ... WHERE clock_out IS NULL: if a concurrent

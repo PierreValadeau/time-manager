@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
-import { createTeam, deleteTeam, getTeam, listTeams, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
+import { createTeam, deleteTeam, getTeam, getTeamSummary, listTeams, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
 
 // Real database, nothing mocked: the cascade and the unique constraint come from PostgreSQL
 const admin = { id: 'admin-id', role: 'admin' as const };
@@ -156,5 +156,67 @@ describe('team members (PostgreSQL)', () => {
 
     await expect(addTeamMember(caller, team.id, root.id)).rejects.toMatchObject({ status: 400 });
     expect(await prisma.teamMember.count({ where: { teamId: team.id } })).toBe(0);
+  });
+});
+
+describe('getTeamSummary (PostgreSQL)', () => {
+  const options = { now: new Date('2026-11-04T12:00:00Z'), anomalyThresholdHours: 14, timezone: 'Europe/Paris' };
+  const query = { from: '2026-10-05', to: '2026-10-11' };
+
+  it('averages only the clocks of the members, inside the local days of the period', async () => {
+    const manager = await createUser('manager@trinity.com', 'manager');
+    const camille = await prisma.user.create({
+      // Created before the period, so every complete week counts
+      data: { firstName: 'Camille', lastName: 'Durand', email: 'camille@trinity.com', createdAt: new Date('2026-09-01T00:00:00Z') },
+    });
+    const bruno = await prisma.user.create({
+      data: { firstName: 'Bruno', lastName: 'Martin', email: 'bruno@trinity.com', createdAt: new Date('2026-09-01T00:00:00Z') },
+    });
+    const outsider = await createUser('outsider@trinity.com', 'employee');
+    const team = await prisma.team.create({
+      data: {
+        name: 'Team A',
+        managerId: manager.id,
+        members: { create: [{ userId: bruno.id }, { userId: camille.id }] },
+      },
+    });
+    const clock = (userId: string, clockIn: string, clockOut: string) =>
+      ({ userId, clockIn: new Date(clockIn), clockOut: new Date(clockOut) });
+    await prisma.clock.createMany({
+      data: [
+        clock(camille.id, '2026-10-05T07:00:00Z', '2026-10-05T15:00:00Z'), // 480
+        clock(camille.id, '2026-10-06T07:00:00Z', '2026-10-06T14:00:00Z'), // 420
+        clock(bruno.id, '2026-10-07T07:00:00Z', '2026-10-07T13:00:00Z'), // 360
+        // Sunday 4 October 23:30 in Paris: before from, outside the period
+        clock(bruno.id, '2026-10-04T21:30:00Z', '2026-10-04T23:30:00Z'),
+        clock(outsider.id, '2026-10-05T07:00:00Z', '2026-10-05T17:00:00Z'),
+      ],
+    });
+
+    const summary = await getTeamSummary(manager, team.id, query, options);
+
+    expect(summary).toEqual({
+      teamId: team.id,
+      ...query,
+      averageDailyMinutes: 420, // 1260 / 3 days
+      averageWeeklyMinutes: 630, // 1260 / 2 weeks
+      members: [
+        { userId: camille.id, firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: 450, averageWeeklyMinutes: 900 },
+        { userId: bruno.id, firstName: 'Bruno', lastName: 'Martin', averageDailyMinutes: 360, averageWeeklyMinutes: 360 },
+      ],
+    });
+  });
+
+  it('refuses a manager demoted to employee, with a 403', async () => {
+    const manager = await createUser('manager@trinity.com', 'manager');
+    const team = await prisma.team.create({ data: { name: 'Team A', managerId: manager.id } });
+
+    const err = await getTeamSummary({ id: manager.id, role: 'employee' }, team.id, query, options).catch(e => e);
+    expect(err).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+
+  it('answers 404 for an unknown team', async () => {
+    const err = await getTeamSummary(admin, 'c0ffee00-0000-4000-8000-000000000001', query, options).catch(e => e);
+    expect(err).toMatchObject({ status: 404, code: 'NOT_FOUND' });
   });
 });

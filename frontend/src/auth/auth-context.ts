@@ -16,6 +16,9 @@ export type Credentials = { email: string; password: string };
 // Roles allowed on the manager pages (users, teams, reports)
 export const MANAGER_ROLES: readonly Role[] = ['manager', 'admin'];
 
+// Roles that clock in and out: POST /clocks refuses the admin
+export const CLOCKING_ROLES: readonly Role[] = ['employee', 'manager'];
+
 export const ROLE_LABELS: Record<Role, string> = {
   employee: 'Employé',
   manager: 'Manager',
