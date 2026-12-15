@@ -1,12 +1,12 @@
 /* Two columns on desktop (form, decorative clock), form only on mobile */
-.login-page {
+.auth-page {
   min-height: 100svh;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   background: var(--color-bg);
 }
 
-.login-page .login-main {
+.auth-page .auth-main {
   justify-content: center;
   gap: 28px;
   width: 100%;
@@ -16,28 +16,28 @@
 }
 
 /* The brand is padded for the sidebar links; here it aligns with the form */
-.login-main .brand {
+.auth-main .brand {
   padding: 0;
 }
 
-.login-intro {
+.auth-intro {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.login-intro h1 {
+.auth-intro h1 {
   margin: 0;
   font-size: 30px;
   font-weight: 500;
   letter-spacing: -0.02em;
 }
 
-.login-intro p {
+.auth-intro p {
   margin: 0;
 }
 
-.login-separator {
+.auth-separator {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -46,25 +46,25 @@
   color: var(--color-neutral-500);
 }
 
-.login-separator::before,
-.login-separator::after {
+.auth-separator::before,
+.auth-separator::after {
   content: '';
   flex: 1;
   height: 1px;
   background: linear-gradient(to right, transparent, var(--color-divider));
 }
 
-.login-separator::after {
+.auth-separator::after {
   background: linear-gradient(to left, transparent, var(--color-divider));
 }
 
-.login-form {
+.auth-form {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.login-actions {
+.auth-actions {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -72,11 +72,11 @@
   gap: 12px;
 }
 
-.login-link {
+.auth-link {
   font-size: 13px;
 }
 
-.login-aside {
+.auth-aside {
   margin: 16px;
   display: flex;
   flex-direction: column;
@@ -88,7 +88,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-.login-clock {
+.auth-clock {
   margin: 0;
   font-size: 88px;
   line-height: 1;
@@ -96,13 +96,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.login-rule {
+.auth-rule {
   width: 64px;
   height: 2px;
   background: var(--color-accent);
 }
 
-.login-tagline {
+.auth-tagline {
   margin: 0;
   max-width: 360px;
   font-size: 18px;
@@ -111,16 +111,16 @@
 }
 
 @media (max-width: 767px) {
-  .login-page {
+  .auth-page {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .login-page .login-main {
+  .auth-page .auth-main {
     justify-content: flex-start;
     padding: calc(48px + env(safe-area-inset-top)) 16px 32px;
   }
 
-  .login-aside {
+  .auth-aside {
     display: none;
   }
 }
