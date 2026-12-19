@@ -1,0 +1,16 @@
+.search-form {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.search-form .field {
+  flex: 1;
+  min-width: 0;
+  max-width: 360px;
+}
+.search-form .btn {
+  margin-top: 24px;
+}
+.search-form label {
+  white-space: nowrap;
+}
