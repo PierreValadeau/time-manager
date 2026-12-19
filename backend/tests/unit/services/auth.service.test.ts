@@ -429,6 +429,14 @@ describe('forgotPassword', () => {
       expectNothingDone();
     });
 
+    it('resolves silently when the account is anonymized meanwhile: no write, no mail', async () => {
+      lockMock.mockResolvedValue([]);
+      await expect(forgotPassword(forgot)).resolves.toBeUndefined();
+      expect(updateResetMock).not.toHaveBeenCalled();
+      expect(createResetMock).not.toHaveBeenCalled();
+      expect(sendResetLinkMock).not.toHaveBeenCalled();
+    });
+
     it('lets an error inside the transaction propagate, and sends no mail', async () => {
       createResetMock.mockRejectedValueOnce(new Error('insert failed'));
       await expect(forgotPassword(forgot)).rejects.toThrow('insert failed');
@@ -565,7 +573,7 @@ describe('resetPassword', () => {
       await resetPassword(reset);
 
       const [consume, others] = updateResetMock.mock.calls.map(call => call[0]);
-      expect(consume.where).toEqual({ id: 'r1', usedAt: null });
+      expect(consume.where).toEqual({ id: 'r1', usedAt: null, expiresAt: { gt: expect.any(Date) } });
       expect(consume.data.usedAt).toBeInstanceOf(Date);
       expect(others.where).toEqual({ userId: '001', usedAt: null });
       expect(others.data.usedAt).toBeInstanceOf(Date);

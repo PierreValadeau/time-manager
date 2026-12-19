@@ -35,9 +35,10 @@ const buildApp = () => {
     next(new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect')); 
   });
 
-  // Every attempt fails like a wrong current password
-  app.put('/password', changePasswordLimiter, (_req, _res, next) => {
-    next(new AppError(401, 'UNAUTHENTICATED', 'Mot de passe actuel incorrect'));
+  // Fails like a wrong current password, unless the x-correct header is set
+  app.put('/password', changePasswordLimiter, (req, res, next) => {
+    if (req.header('x-correct')) return void res.sendStatus(204);
+    next(new AppError(400, 'VALIDATION_ERROR', 'Mot de passe actuel incorrect'));
   });
 
   app.post('/forgot', forgotPasswordLimiter, (_req, res) => {
@@ -134,12 +135,21 @@ describe('changePasswordLimiter', () => {
     return { status: res.status, headers: res.headers, body: await res.json() };
   };
 
-  // Uses up the attempts of a user, each one failing with 401
+  // Uses up the attempts of a user, each one failing with 400
   const exhaustAttempts = async (user: string) => {
     for (let i = 0; i < CHANGE_PASSWORD_LIMIT; i++) {
-      expect((await putPassword(user)).status).toBe(401);
+      expect((await putPassword(user)).status).toBe(400);
     }
   };
+
+  it('does not count the successful changes', async () => {
+    for (let i = 0; i < CHANGE_PASSWORD_LIMIT + 1; i++) {
+      const res = await fetch(`${baseUrl}/password`, { method: 'PUT', headers: { 'x-user': 'alice', 'x-correct': '1' } });
+      expect(res.status).toBe(204);
+    }
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+  });
 
   it('answers 429 RATE_LIMITED on the 6th attempt within 15 minutes, failed attempts included', async () => {
     // PR #35 review: same limit as the login (contract, section 3), against brute force
@@ -155,7 +165,7 @@ describe('changePasswordLimiter', () => {
   it('counts each user separately, even from the same IP', async () => {
     await exhaustAttempts('alice');
     expect((await putPassword('alice')).status).toBe(429);
-    expect((await putPassword('bob')).status).toBe(401);
+    expect((await putPassword('bob')).status).toBe(400);
   });
 
   it('does not share its counter with userLimiter', async () => {

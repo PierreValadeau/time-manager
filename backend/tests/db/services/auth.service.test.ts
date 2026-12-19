@@ -380,10 +380,8 @@ describe('forgotPassword and resetPassword (PostgreSQL)', () => {
     return Promise.allSettled(calls);
   };
 
-  it('leaves no live session when a refresh commits during the reset', async () => {
-    const { user, token: session } = await seedAccount();
-    const token = await requestLink();
-    // Holds the refresh just before its commit, once the new session is written
+  // Holds the next transaction just before its commit, once its writes are done
+  const holdNextCommit = () => {
     let written!: () => void;
     let commit!: () => void;
     const isWritten = new Promise<void>(resolve => (written = resolve));
@@ -398,16 +396,54 @@ describe('forgotPassword and resetPassword (PostgreSQL)', () => {
         await canCommit;
         return result;
       })) as never);
+    return { isWritten, commit: () => { commit(); spy.mockRestore(); } };
+  };
+
+  it('leaves no live session when a refresh commits during the reset', async () => {
+    const { user, token: session } = await seedAccount();
+    const token = await requestLink();
+    const held = holdNextCommit();
 
     const refreshing = refresh(session);
-    await isWritten;
+    await held.isWritten;
     const resetting = resetPassword({ token, newPassword: NEW });
     await waitForBlocked(1);
-    commit();
+    held.commit();
     await Promise.all([refreshing, resetting]);
-    spy.mockRestore();
 
     expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
+  });
+
+  it('leaves only one working link after two concurrent requests', async () => {
+    const { user } = await seedAccount();
+    const held = holdNextCommit();
+
+    const first = forgotPassword({ email });
+    await held.isWritten;
+    const second = forgotPassword({ email });
+    // Either the second request waits for the first one, or it is already done
+    await Promise.race([second, waitForBlocked(1).catch(() => {})]);
+    held.commit();
+    await Promise.all([first, second]);
+
+    expect(await prisma.passwordResetToken.count({ where: { userId: user.id, usedAt: null } })).toBe(1);
+  });
+
+  it('refuses a link that expires while the reset is in progress', async () => {
+    const { user } = await seedAccount();
+    const token = await requestLink();
+    const before = await storedHash(user.id);
+
+    let resetting!: Promise<PromiseSettledResult<void>[]>;
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR UPDATE`;
+      resetting = Promise.allSettled([resetPassword({ token, newPassword: NEW })]);
+      await waitForBlocked(1);
+      await tx.passwordResetToken.updateMany({ where: { userId: user.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    });
+
+    expect((await resetting)[0]).toMatchObject({ status: 'rejected', reason: invalidLink });
+    expect(await storedHash(user.id)).toBe(before);
   });
 
   it('keeps the password of the reset when a change with the old password is in progress', async () => {

@@ -38,6 +38,8 @@ export const CHANGE_PASSWORD_LIMIT = 5;
 export const changePasswordLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: CHANGE_PASSWORD_LIMIT,
+  // Only failed attempts count
+  skipSuccessfulRequests: true,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   keyGenerator: req => (req.user ? `change-password:${req.user.id}` : ipKeyGenerator(req.ip ?? '')),

@@ -28,7 +28,8 @@ router.post('/logout', logoutHandler);
 
 router.get('/me', authenticate, userLimiter, meHandler);
 
-router.put('/password', authenticate, userLimiter, changePasswordLimiter, validate({ body: changePasswordSchema }), changePasswordHandler);
+// Limiter after validate: an invalid body cannot test the current password
+router.put('/password', authenticate, userLimiter, validate({ body: changePasswordSchema }), changePasswordLimiter, changePasswordHandler);
 
 router.post('/password/forgot', forgotPasswordLimiter, validate({ body: forgotPasswordSchema }), forgotPasswordHandler);
 

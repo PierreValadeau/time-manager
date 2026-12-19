@@ -253,14 +253,19 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
 
     const token = generateToken();
 
-    await prisma.$transaction(async tx => {
+    const created = await prisma.$transaction(async tx => {
+        // Without it, two concurrent requests would each leave a working link
+        if (!(await lockActiveUser(user.id, tx))) return false;
+
         // Only the latest link works: any link still unused is invalidated
         await invalidateResetLinks(user.id, tx);
 
         await tx.passwordResetToken.create({
             data: { userId: user.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
         });
+        return true;
     });
+    if (!created) return;
 
     // The 202 is already sent: a mail failure must not throw, nobody would receive the error.
     // The user can request a new link through "forgot password"
@@ -294,7 +299,8 @@ export async function resetPassword({ token, newPassword }: ResetPasswordInput) 
 
         // usedAt: null in the filter: of two concurrent resets with the same link, only one gets count === 1
         const consumed = await tx.passwordResetToken.updateMany({
-            where: { id: row.id, usedAt: null },
+            // expiresAt again: the link may have expired during the hash
+            where: { id: row.id, usedAt: null, expiresAt: { gt: new Date() } },
             data: { usedAt: new Date() },
         });
 

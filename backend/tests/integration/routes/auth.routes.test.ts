@@ -414,6 +414,12 @@ describe('PUT /api/v1/auth/password', () => {
       expect(error.details).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'newPassword' })]));
     });
 
+    it('does not count an invalid body: changePasswordLimiter is after validate', async () => {
+      const res = await putPassword({ ...change, newPassword: 'short' }, session);
+      expect(res.status).toBe(400);
+      expect(changePasswordLimiter).not.toHaveBeenCalled();
+    });
+
     it('answers 400 on currentPassword, without any cookie, when the current password is wrong', async () => {
       verifyPasswordMock.mockResolvedValue(false);
       const res = await putPassword(change, session);
