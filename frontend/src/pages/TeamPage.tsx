@@ -40,7 +40,8 @@ function DeleteConfirmation({ team, onCancel }: { team: Team; onCancel: () => vo
         <Button loading={remove.isPending} onClick={() => remove.mutate()}>
           Confirmer la suppression
         </Button>
-        <Button variant="secondary" onClick={onCancel}>
+        {/* Cancelling would not stop a deletion already sent */}
+        <Button variant="secondary" loading={remove.isPending} onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -73,7 +74,7 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
             ref={deleteRef}
             variant="secondary"
             aria-expanded={confirming}
-            onClick={() => setConfirming(!confirming)}
+            onClick={() => setConfirming(true)}
           >
             Supprimer
           </Button>
@@ -168,7 +169,11 @@ function AddMembers({ team }: { team: Team }) {
         label="Rechercher un utilisateur"
         hint="Prénom ou nom."
         inputRef={inputRef}
-        onSearch={next => (next === search && next ? void users.refetch() : setSearch(next))}
+        onSearch={next => {
+          add.reset();
+          if (next && next === search) void users.refetch();
+          else setSearch(next);
+        }}
       />
       <p role="status" className="text-muted">
         {status}

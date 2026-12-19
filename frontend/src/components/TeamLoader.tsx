@@ -8,8 +8,9 @@ import { Alert, Button } from './ui';
 export default function TeamLoader({ id, children }: { id: string; children: (team: Team) => ReactNode }) {
   const team = useTeam(id);
 
-  if (team.isError) {
-    const status = team.error instanceof ApiError ? team.error.status : 500;
+  const status = team.error instanceof ApiError ? team.error.status : 500;
+  // A failed background refresh keeps the loaded team, and the form being filled in
+  if (team.isError && (!team.data || status < 500)) {
     // 400: the id in the URL is not a UUID
     const missing = status === 404 || status === 400;
     return (

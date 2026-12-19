@@ -20,6 +20,12 @@ export default function SearchForm({
   onSearch: (search: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  // Follows the URL on back and forward without remounting the input, which would lose the focus
+  const [syncedValue, setSyncedValue] = useState(initialValue);
+  if (initialValue !== syncedValue) {
+    setSyncedValue(initialValue);
+    setValue(initialValue);
+  }
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();

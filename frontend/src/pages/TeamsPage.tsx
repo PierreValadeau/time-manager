@@ -27,7 +27,8 @@ const columnsFor = (user: User): TableColumn<TeamListItem>[] => [
   { key: 'members', header: 'Membres', align: 'end', render: team => team.memberCount },
 ];
 
-function emptyMessage(user: User, search: string) {
+function emptyMessage(user: User, search: string, total: number) {
+  if (total > 0) return 'Cette page de la liste n’existe pas ou plus.';
   if (search) return `Aucune équipe ne correspond à « ${search} ».`;
   return user.role === 'employee'
     ? 'Vous ne faites partie d’aucune équipe pour l’instant.'
@@ -68,7 +69,7 @@ function TeamsPage() {
           columns={columnsFor(user)}
           rows={teams.data.data}
           getRowKey={team => team.id}
-          emptyMessage={emptyMessage(user, search)}
+          emptyMessage={emptyMessage(user, search, teams.data.meta.total)}
         />
         <Pagination
           label="Pages de la liste des équipes"
@@ -85,7 +86,6 @@ function TeamsPage() {
     <div className="teams">
       <div className="teams-toolbar">
         <SearchForm
-          key={search}
           label="Rechercher une équipe"
           initialValue={search}
           onSearch={next => show(1, next)}

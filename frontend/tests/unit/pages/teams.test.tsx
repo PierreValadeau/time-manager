@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -24,12 +24,14 @@ const noContent = () => new Response(null, { status: 204 });
 const apiError = (status: number, code: string, message: string, details?: unknown) =>
   json(status, { error: { code, message, details } });
 
+const defaultOptions = queryClient.getDefaultOptions();
+
 let role: Role;
 let teams: Team[];
 let total: number | null;
 let users: UserListItem[];
 // "METHOD /path" -> forced response
-let overrides: Record<string, () => Response>;
+let overrides: Record<string, () => Response | Promise<Response>>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const calls = (method: string, part: string) =>
@@ -38,7 +40,7 @@ const calls = (method: string, part: string) =>
     .map(([url, init]) => ({ url: String(url), body: init.body ? JSON.parse(init.body) : undefined }));
 
 // Small in-memory API: the pages are tested on what they show after a refetch
-function answer(url: string, method: string, body: string | undefined): Response {
+function answer(url: string, method: string, body: string | undefined): Response | Promise<Response> {
   const [path, query] = url.replace('/api/v1', '').split('?');
   const override = overrides[`${method} ${path}`];
   if (override) return override();
@@ -104,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   queryClient.clear();
+  queryClient.setDefaultOptions(defaultOptions);
   vi.unstubAllGlobals();
 });
 
@@ -161,6 +164,24 @@ describe('Team list', () => {
     await userEvent.type(screen.getByRole('searchbox'), ' vent {Enter}');
     expect(router.state.location.search).toBe('?recherche=vent');
     await waitFor(() => expect(calls('GET', '/teams?').at(-1)?.url).toBe('/api/v1/teams?page=1&limit=20&search=vent'));
+  });
+
+  it('keeps the focus in the search field, which follows the browser history', async () => {
+    const { router } = renderApp('/equipes');
+    const input = await screen.findByRole('searchbox');
+    await userEvent.type(input, 'vent{Enter}');
+    await waitFor(() => expect(router.state.location.search).toBe('?recherche=vent'));
+    expect(input).toHaveFocus();
+
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue(''));
+  });
+
+  it('does not claim there are no teams on a page past the end', async () => {
+    teams = [];
+    total = 2;
+    renderApp('/equipes?page=5');
+    expect(await screen.findByText('Cette page de la liste n’existe pas ou plus.')).toBeInTheDocument();
   });
 
   it('offers to retry when the list cannot be loaded', async () => {
@@ -233,12 +254,29 @@ describe('Team detail', () => {
     await waitFor(() => expect(input).toHaveFocus());
   });
 
+  it('refreshes the member count of the list after a removal', async () => {
+    renderApp('/equipes');
+    await click('link', 'Logistique');
+    expect(screen.getAllByRole('link', { name: 'Équipes' })[0]).toHaveAttribute('aria-current', 'page');
+    expect(screen.getAllByRole('link', { name: 'Mon équipe' })[0]).not.toHaveAttribute('aria-current');
+    await click('button', 'Retirer Bruno Durand');
+    await screen.findByRole('heading', { name: 'Membres (0)' });
+
+    await click('link', 'Retour aux équipes');
+    const table = await screen.findByRole('table', { name: 'Liste des équipes' });
+    await waitFor(() => expect(rows(table)[0]).toEqual(['Logistique', 'Nadia Durand (vous)', '0']));
+  });
+
   it('shows the API message when a member cannot be added', async () => {
     overrides['PUT /teams/team-a/members/lina'] = () => apiError(404, 'NOT_FOUND', 'Utilisateur introuvable');
     renderApp('/equipes/team-a');
     await userEvent.type(await screen.findByRole('searchbox'), 'lina{Enter}');
     await click('button', 'Ajouter Lina Durand');
     expect(await screen.findByText('Utilisateur introuvable')).toBeInTheDocument();
+
+    // A new search starts clean
+    await userEvent.type(screen.getByRole('searchbox'), 'x{Enter}');
+    await waitFor(() => expect(screen.queryByText('Utilisateur introuvable')).not.toBeInTheDocument());
   });
 });
 
@@ -265,6 +303,22 @@ describe('Team deletion', () => {
     expect(router.state.location.pathname).toBe('/equipes');
     expect(screen.queryByRole('link', { name: 'Logistique' })).not.toBeInTheDocument();
     expect(calls('GET', '/teams/team-a')).toHaveLength(1);
+  });
+
+  it('cannot be cancelled once the request is sent', async () => {
+    let respond!: (res: Response) => void;
+    overrides['DELETE /teams/team-a'] = () => new Promise(resolve => (respond = resolve));
+    renderApp('/equipes/team-a');
+    await click('button', 'Supprimer');
+    await click('button', 'Confirmer la suppression');
+    const group = () => screen.queryByRole('group', { name: /Supprimer définitivement/ });
+    await click('button', 'Annuler');
+    expect(group()).toBeInTheDocument();
+    await click('button', 'Supprimer');
+    expect(group()).toBeInTheDocument();
+
+    respond(noContent());
+    expect(await screen.findByText('Équipe Logistique supprimée')).toBeInTheDocument();
   });
 
   it('stays on the page when the deletion fails', async () => {
@@ -336,6 +390,39 @@ describe('Team form', () => {
       description: 'Quai nord',
       managerId: 'other',
     });
+  });
+
+  it('shows the new name in the detail and in the list', async () => {
+    renderApp('/equipes');
+    await click('link', 'Logistique');
+    await click('link', 'Modifier');
+    await userEvent.type(await nameField(), ' Nord');
+    await click('button', 'Enregistrer');
+    expect(await screen.findByRole('heading', { level: 2, name: 'Logistique Nord' })).toBeInTheDocument();
+    await click('link', 'Retour aux équipes');
+    expect(await screen.findByRole('link', { name: 'Logistique Nord' })).toBeInTheDocument();
+  });
+
+  it('keeps unsaved edits when a background refresh fails, but not when the team is gone', async () => {
+    renderApp('/equipes/team-a/modifier');
+    await userEvent.type(await nameField(), ' Nord');
+
+    const refresh = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ['teams'] });
+        // TanStack Query notifies the components in a later task
+        await new Promise(resolve => setTimeout(resolve, 20));
+      });
+    // A 500 is retried for a few seconds: fail it at once here
+    queryClient.setDefaultOptions({ queries: { ...defaultOptions.queries, retry: false } });
+    overrides['GET /teams/team-a'] = () => apiError(500, 'INTERNAL_ERROR', 'x');
+    await refresh();
+    expect(queryClient.getQueryState(['teams', 'team-a', 'detail'])?.status).toBe('error');
+    expect(await nameField()).toHaveValue('Logistique Nord');
+
+    overrides['GET /teams/team-a'] = () => apiError(404, 'NOT_FOUND', 'x');
+    await refresh();
+    expect(await screen.findByText('Cette équipe n’existe pas ou a été supprimée.')).toBeInTheDocument();
   });
 
   it('sends another manager back to the read-only page, and refuses an employee', async () => {
