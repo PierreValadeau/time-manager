@@ -39,6 +39,10 @@
   color: var(--color-accent-300);
 }
 
+.team-banner-toggle {
+  align-self: flex-start;
+}
+
 .team-section,
 .team-indicators {
   display: flex;

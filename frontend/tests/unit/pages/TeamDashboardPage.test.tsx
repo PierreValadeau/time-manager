@@ -10,7 +10,7 @@ import Layout from '../../../src/components/Layout';
 import { ToastProvider } from '../../../src/components/ui';
 import type { RouteHandle } from '../../../src/lib/page-title';
 import { queryClient } from '../../../src/lib/queryClient';
-import type { TeamListItem, TeamReport, TeamSession, TeamSummary } from '../../../src/lib/team';
+import { TEAMS_KEY, type TeamListItem, type TeamReport, type TeamSession, type TeamSummary } from '../../../src/lib/team';
 import TeamDashboardPage from '../../../src/pages/TeamDashboardPage';
 import { expectNoA11yViolations } from '../components/ui/axe';
 
@@ -49,7 +49,9 @@ let teams: TeamListItem[];
 let anomalies: TeamSession[];
 let summary: TeamSummary;
 let report: TeamReport;
-let putResponse: () => Response;
+let putResponse: () => Response | Promise<Response>;
+// Over the number of sessions returned when the API has more pages
+let anomalyTotal: number | undefined;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const calls = (part: string) =>
@@ -88,17 +90,21 @@ beforeEach(() => {
     scope: { teamId: 'team-a', employees: 2 },
     kpis: { punctualityRate: { value: 91.4, unit: 'percent' }, overtimeMinutes: { value: 75, unit: 'minutes' } },
   };
+  anomalyTotal = undefined;
   putResponse = () => json(200, { ...anomalies[0], status: 'closed' });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/auth/me')) return json(200, user(role));
-    if (url.startsWith('/api/v1/teams?')) return json(200, { data: teams, meta: { page: 1, limit: 100, total: teams.length } });
+    if (url.startsWith('/api/v1/teams?')) {
+      const page = Number(new URLSearchParams(url.split('?')[1]).get('page') ?? 1);
+      return json(200, { data: teams.slice((page - 1) * 100, page * 100), meta: { page, limit: 100, total: teams.length } });
+    }
     if (url.includes('/summary?')) return json(200, summary);
     if (url.startsWith('/api/v1/reports?')) return json(200, report);
     if (url.includes('/clocks?status=anomaly')) {
-      return json(200, { data: anomalies, meta: { page: 1, limit: 100, total: anomalies.length } });
+      return json(200, { data: anomalies, meta: { page: 1, limit: 100, total: anomalyTotal ?? anomalies.length } });
     }
     if (init?.method === 'PUT' && url.startsWith('/api/v1/clocks/')) {
-      const res = putResponse();
+      const res = await putResponse();
       // A corrected session leaves the anomalies
       if (res.ok) anomalies = anomalies.filter((s) => !url.endsWith(s.id));
       return res;
@@ -150,6 +156,27 @@ function renderPage(path = '/equipe') {
 
 const membersTable = () => screen.findByRole('table', { name: 'Moyennes par membre' });
 const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell) => cell.textContent);
+
+// Opens the form of Bruno's forgotten session and fills it
+async function fillCorrection(departure = '2026-11-16T17:30') {
+  await userEvent.click(await screen.findByRole('button', { name: 'Corriger la session de Bruno Durand' }));
+  const item = document.getElementById('session-s2')!;
+  await userEvent.type(within(item).getByLabelText(/Départ/), departure);
+  await userEvent.type(within(item).getByLabelText(/Motif/), 'Oubli');
+  return item;
+}
+const submit = (item: HTMLElement) =>
+  userEvent.click(within(item).getByRole('button', { name: 'Enregistrer la correction' }));
+const putBody = () => JSON.parse(fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')![1].body);
+
+// Overrides the routes containing a given part, the others keep their mock
+function overrideRoutes(parts: string[], respond: () => Response | Promise<Response>) {
+  const original = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    parts.some((part) => url.includes(part)) ? respond() : original(url, init),
+  );
+}
+
 const kpi = (label: string) => screen.getByText(label, { selector: 'dt' }).parentElement!;
 
 describe('TeamDashboardPage', () => {
@@ -302,5 +329,116 @@ describe('TeamDashboardPage', () => {
     renderPage();
     expect(await screen.findByText('Aucune session à corriger sur les 90 derniers jours.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Durand/ })).toBeNull();
+  });
+
+  it('confirms the correction even when the indicators answer after the list', async () => {
+    renderPage();
+    const item = await fillCorrection();
+    await membersTable();
+    overrideRoutes(['/summary?', '/reports?'], () => new Promise<Response>(() => {}));
+
+    await submit(item);
+
+    await waitFor(() => expect(document.getElementById('session-s2')).toBeNull());
+    expect(screen.getByText('Session de Bruno Durand corrigée')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sessions à corriger' })).toHaveFocus();
+  });
+
+  it('counts every session beyond the page and folds the long list of links', async () => {
+    anomalies = Array.from({ length: 100 }, (_, i) => anomaly(`s${i}`, `Nom${i}`, new Date(2026, 10, 16, 9, 0), null));
+    anomalyTotal = 110;
+    renderPage();
+
+    expect(await screen.findByText(/^110 sessions à corriger/)).toBeInTheDocument();
+    expect(screen.getByText(/^Les 100 sessions les plus récentes sur 110 sont affichées/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /Durand/ })).toHaveLength(5);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Afficher 95 autres sessions' }));
+
+    expect(screen.getAllByRole('link', { name: /Durand/ })).toHaveLength(100);
+    expect(screen.getByRole('button', { name: 'Afficher moins de sessions' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps the form and the indicators when a background refresh fails', async () => {
+    renderPage();
+    const item = await fillCorrection();
+    await membersTable();
+    overrideRoutes(['/clocks?', '/summary?', '/reports?', '/teams?'], () => apiError(403, 'FORBIDDEN'));
+
+    await queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
+
+    expect(await screen.findByText(/^Impossible de charger les sessions à corriger\. Les données affichées/)).toBeInTheDocument();
+    expect(screen.getByText(/^Impossible de charger les indicateurs de l’équipe\. Les données affichées/)).toBeInTheDocument();
+    expect(screen.getByText(/^Impossible de charger vos équipes\. Les données affichées/)).toBeInTheDocument();
+    expect(within(item).getByLabelText(/Motif/)).toHaveValue('Oubli');
+    expect(item).toBeInTheDocument();
+    expect(kpi('Ponctualité')).toHaveTextContent('91,4 %');
+  });
+
+  it('shows only an error, with a retry, when the first load fails', async () => {
+    overrideRoutes(['/clocks?'], () => apiError(403, 'FORBIDDEN'));
+    renderPage();
+    expect(await screen.findByText('Impossible de charger les sessions à corriger.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
+    expect(screen.queryByText('Chargement des sessions…')).toBeNull();
+  });
+
+  it('sends an untouched arrival to the second', async () => {
+    anomalies = [anomaly('s2', 'Bruno', new Date(2026, 10, 16, 9, 0, 42), null)];
+    renderPage();
+    await submit(await fillCorrection());
+    expect(putBody().clockIn).toBe(new Date(2026, 10, 16, 9, 0, 42).toISOString());
+  });
+
+  it('still reports a refused correction when the session has left the list', async () => {
+    let answer!: (res: Response) => void;
+    putResponse = () => new Promise<Response>((resolve) => (answer = resolve));
+    renderPage();
+    await submit(await fillCorrection());
+    anomalies = anomalies.filter((s) => s.id !== 's2');
+    await queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
+    await waitFor(() => expect(document.getElementById('session-s2')).toBeNull());
+
+    answer(apiError(409, 'CONFLICT', 'La session chevauche une autre session'));
+
+    expect(await screen.findByText('Session de Bruno Durand : La session chevauche une autre session')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['400 on clockOut', () => json(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: [{ field: 'clockOut', issue: 'x' }] } }), 'Le départ doit être après l’arrivée et ne peut pas être dans le futur.'],
+    ['429', () => apiError(429, 'RATE_LIMITED', 'Trop de requêtes, réessayez dans une minute'), 'Trop de requêtes, réessayez dans une minute'],
+    ['403', () => apiError(403, 'FORBIDDEN', 'Accès refusé'), 'Accès refusé'],
+  ])('explains a refused correction in the form (%s)', async (_, respond, message) => {
+    putResponse = respond;
+    renderPage();
+    const item = await fillCorrection();
+    await submit(item);
+    expect(await within(item).findByText(message)).toBeInTheDocument();
+    expect(within(item).getByLabelText(/Motif/)).toHaveValue('Oubli');
+  });
+
+  it('gives the focus back to "Corriger" after a cancel', async () => {
+    renderPage();
+    const item = await fillCorrection();
+    await userEvent.click(within(item).getByRole('button', { name: 'Annuler' }));
+    expect(within(item).queryByLabelText(/Motif/)).toBeNull();
+    expect(within(item).getByRole('button', { name: /^Corriger/ })).toHaveFocus();
+  });
+
+  it('closes the form when the team changes', async () => {
+    renderPage();
+    await fillCorrection();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Équipe' }), 'Logistique');
+    expect(await screen.findByRole('button', { name: 'Corriger la session de Bruno Durand' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('finds a managed team beyond the first 100 teams', async () => {
+    teams = [
+      ...Array.from({ length: 100 }, (_, i) => team(`other-${i}`, `Autre ${i}`, 'other-manager')),
+      team('team-z', 'Zone Nord'),
+    ];
+    renderPage();
+    const select = await screen.findByRole('combobox', { name: 'Équipe' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Zone Nord']);
   });
 });
