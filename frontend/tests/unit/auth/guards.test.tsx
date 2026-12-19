@@ -251,6 +251,35 @@ describe('login and logout', () => {
     expect(queryClient.getQueryData(['clocks'])).toBeUndefined();
   });
 
+  it('does not send the next user to the page left by the previous one', async () => {
+    mockBackend({ '/auth/me': () => json(200, manager), '/auth/logout': () => new Response(null, { status: 204 }) });
+    const router = renderApp('/utilisateurs');
+    await screen.findByText('Users page');
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Se déconnecter' })[0]);
+
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it('remembers the page again when a later session expires', async () => {
+    mockBackend({
+      '/auth/me': () => json(200, employee),
+      '/auth/logout': () => new Response(null, { status: 204 }),
+      '/auth/login': () => json(200, employee),
+      '/clocks/current': unauthorized,
+      '/auth/refresh': unauthorized,
+    });
+    const router = renderApp();
+    await screen.findByText('Home page');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Se déconnecter' })[0]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+
+    await router.navigate('/pointage');
+
+    expect(await screen.findByText('from: /pointage')).toBeInTheDocument();
+  });
+
   it('signs out locally even when the logout request fails', async () => {
     mockBackend({ '/auth/me': () => json(200, employee), '/auth/logout': () => json(500, {}) });
     renderApp();
