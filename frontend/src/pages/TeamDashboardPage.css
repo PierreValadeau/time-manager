@@ -1,0 +1,119 @@
+.team-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.team-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+.team-controls .field {
+  min-width: min(240px, 100%);
+}
+
+.team-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.team-banner:not([data-empty]) {
+  padding: 14px 18px;
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.team-banner[data-empty] {
+  margin-top: -16px;
+}
+.team-banner-links {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13px;
+}
+.team-banner-links a {
+  display: inline-block;
+  min-height: 24px;
+  color: var(--color-accent-300);
+}
+
+.team-section,
+.team-indicators {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.team-indicators[aria-busy='true'] {
+  opacity: 0.7;
+  transition: opacity 0.2s;
+}
+
+.team-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 16px;
+  margin: 0;
+}
+.team-kpi {
+  gap: 6px;
+}
+.team-kpi dd {
+  margin: 0;
+}
+.team-kpi-value {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.team-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.team-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-session {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-divider);
+  scroll-margin-top: 16px;
+}
+.team-session:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+.team-session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.team-correction {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.team-correction-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.team-correction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
