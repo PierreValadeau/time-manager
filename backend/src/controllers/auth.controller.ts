@@ -1,7 +1,9 @@
 import type { RequestHandler } from "express";
 import AppError from '../errors/AppError';
 import crypto from 'node:crypto';
-import { login, refresh, logout, getMe, loginWithMicrosoft } from '../services/auth.service';
+import {
+    login, refresh, logout, getMe, loginWithMicrosoft, changePassword, forgotPassword, resetPassword,
+} from '../services/auth.service';
 import { ACCESS_TOKEN_COOKIE } from "../lib/jwt";
 import {
     MICROSOFT_LOGIN_COOKIE, REFRESH_TOKEN_COOKIE, accessCookieOptions, clearAccessCookieOptions,
@@ -46,6 +48,30 @@ export const meHandler: RequestHandler = async (req, res) => {
         throw new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
     }
     res.status(200).json(await getMe(req.user.id));
+}
+
+// PUT /auth/password
+export const changePasswordHandler: RequestHandler = async (req, res) => {
+    if (!req.user) {
+        throw new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
+    }
+    const { refreshToken } = await changePassword(req.user.id, req.body);
+    res.cookie(REFRESH_TOKEN_COOKIE, refreshToken, refreshCookieOptions);
+
+    res.sendStatus(204);
+}
+
+// POST /auth/password/forgot
+export const forgotPasswordHandler: RequestHandler = (req, res) => {
+    // Reply before any work: the response time must not reveal whether the account exists
+    res.status(202).end();
+    forgotPassword(req.body).catch(err => console.error('[auth] Forgot password failed', err));
+}
+
+// POST /auth/password/reset
+export const resetPasswordHandler: RequestHandler = async (req, res) => {
+    await resetPassword(req.body);
+    res.sendStatus(204);
 }
 
 // Must match MICROSOFT_ERROR_MESSAGES in frontend/src/auth/microsoft-errors.ts

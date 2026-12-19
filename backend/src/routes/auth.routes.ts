@@ -1,16 +1,19 @@
 import { Router } from 'express';
 import {
+  changePasswordHandler,
+  forgotPasswordHandler,
   loginHandler,
   logoutHandler,
   meHandler,
   microsoftCallbackHandler,
   microsoftStartHandler,
   refreshHandler,
+  resetPasswordHandler,
 } from '../controllers/auth.controller';
 import { authenticate } from '../middlewares/auth';
-import { authLimiter, userLimiter } from '../middlewares/rateLimit';
+import { authLimiter, userLimiter, changePasswordLimiter, forgotPasswordLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
-import { loginSchema } from '../schemas/auth.schema';
+import { changePasswordSchema, forgotPasswordSchema, loginSchema, resetPasswordSchema } from '../schemas/auth.schema';
 
 const router = Router();
 
@@ -24,6 +27,15 @@ router.post('/refresh', refreshHandler);
 router.post('/logout', logoutHandler);
 
 router.get('/me', authenticate, userLimiter, meHandler);
+
+// Limiter after validate: an invalid body cannot test the current password
+router.put('/password', authenticate, userLimiter, validate({ body: changePasswordSchema }), changePasswordLimiter, changePasswordHandler);
+
+router.post('/password/forgot', forgotPasswordLimiter, validate({ body: forgotPasswordSchema }), forgotPasswordHandler);
+
+// No dedicated limiter: the contract only limits login and forgot password, and a 256-bit
+// token cannot be guessed. The global apiLimiter (app.ts) still applies
+router.post('/password/reset', validate({ body: resetPasswordSchema }), resetPasswordHandler);
 
 // Microsoft sign-in : browser navigations, both answer with a redirect
 router.get('/microsoft', microsoftStartHandler);
