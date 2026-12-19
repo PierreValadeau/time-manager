@@ -16,6 +16,8 @@ vi.mock('../../../src/lib/prisma', () => {
     refreshToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     passwordResetToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
+    // SELECT ... FOR UPDATE on the account
+    $queryRaw: vi.fn().mockResolvedValue([{ passwordHash: 'real-hash' }]),
   };
   db.$transaction.mockImplementation((cb: (tx: typeof db) => unknown) => cb(db));
   return { default: db };

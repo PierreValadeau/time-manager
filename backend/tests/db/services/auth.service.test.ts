@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { Prisma } from '@prisma/client';
 import prisma from '../../../src/lib/prisma';
 import { generateToken, hashToken, REFRESH_TOKEN_TTL_MS } from '../../../src/lib/token';
 import { hashPassword, verifyPassword } from '../../../src/lib/password';
@@ -343,6 +344,85 @@ describe('forgotPassword and resetPassword (PostgreSQL)', () => {
     expect(losers).toHaveLength(1);
     expect((losers[0] as PromiseRejectedResult).reason).toMatchObject(invalidLink);
     expect(await verifyPassword(winners[0], await storedHash(user.id))).toBe(true);
+  });
+
+  it('refuses a link sent before a password change', async () => {
+    const { user } = await seedAccount();
+    const token = await requestLink();
+    await changePassword(user.id, { currentPassword: OLD, newPassword: NEW });
+
+    await expect(resetPassword({ token, newPassword: 'third-password-12' })).rejects.toMatchObject(invalidLink);
+
+    expect(await verifyPassword(NEW, await storedHash(user.id))).toBe(true);
+  });
+
+  // Number of queries waiting for a lock in this database
+  const waitForBlocked = (count: number) =>
+    vi.waitFor(async () => {
+      const [{ blocked }] = await prisma.$queryRaw<{ blocked: number }[]>`
+        SELECT count(*)::int AS blocked FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      expect(blocked).toBe(count);
+    }, { timeout: 3000, interval: 10 });
+
+  // Holds the account row so that both calls queue up in this order, then lets them go
+  const runQueued = async (userId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) => {
+    let calls: Promise<unknown>[] = [];
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      calls = [first()];
+      calls[0].catch(() => {});
+      await waitForBlocked(1);
+      calls.push(second());
+      calls[1].catch(() => {});
+      await waitForBlocked(2);
+    });
+    return Promise.allSettled(calls);
+  };
+
+  it('leaves no live session when a refresh commits during the reset', async () => {
+    const { user, token: session } = await seedAccount();
+    const token = await requestLink();
+    // Holds the refresh just before its commit, once the new session is written
+    let written!: () => void;
+    let commit!: () => void;
+    const isWritten = new Promise<void>(resolve => (written = resolve));
+    const canCommit = new Promise<void>(resolve => (commit = resolve));
+    const transaction = prisma.$transaction.bind(prisma) as (
+      work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) => Promise<unknown>;
+    const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(((work: Parameters<typeof transaction>[0]) =>
+      transaction(async tx => {
+        const result = await work(tx);
+        written();
+        await canCommit;
+        return result;
+      })) as never);
+
+    const refreshing = refresh(session);
+    await isWritten;
+    const resetting = resetPassword({ token, newPassword: NEW });
+    await waitForBlocked(1);
+    commit();
+    await Promise.all([refreshing, resetting]);
+    spy.mockRestore();
+
+    expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
+  });
+
+  it('keeps the password of the reset when a change with the old password is in progress', async () => {
+    const { user } = await seedAccount();
+    const token = await requestLink();
+
+    const [reset, change] = await runQueued(
+      user.id,
+      () => resetPassword({ token, newPassword: NEW }),
+      () => changePassword(user.id, { currentPassword: OLD, newPassword: 'third-password-12' }),
+    );
+
+    expect(reset.status).toBe('fulfilled');
+    expect(change).toMatchObject({ status: 'rejected', reason: { status: 400 } });
+    expect(await verifyPassword(NEW, await storedHash(user.id))).toBe(true);
   });
 
   // Ticket, criterion 4: the account setup link goes through the reset mechanism (contract, section 3)

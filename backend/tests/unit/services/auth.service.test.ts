@@ -18,6 +18,7 @@ vi.mock('../../../src/lib/prisma', () => {
     refreshToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     passwordResetToken: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   };
   db.$transaction.mockImplementation((cb: (tx: typeof db) => unknown) => cb(db));
   return { default: db };
@@ -43,6 +44,8 @@ const findResetMock = prisma.passwordResetToken.findUnique as unknown as Mock;
 const updateResetMock = prisma.passwordResetToken.updateMany as unknown as Mock;
 const createResetMock = prisma.passwordResetToken.create as unknown as Mock;
 const transactionMock = prisma.$transaction as unknown as Mock;
+// SELECT ... FOR UPDATE on the account: no row when it was anonymized meanwhile
+const lockMock = prisma.$queryRaw as unknown as Mock;
 const sendResetLinkMock = sendResetLink as unknown as Mock;
 const updateUsersMock = prisma.user.updateMany as unknown as Mock;
 
@@ -64,6 +67,7 @@ beforeEach(() => {
   vi.stubEnv('JWT_SECRET', 'test-secret-that-is-at-least-32-characters');
   findUniqueMock.mockResolvedValue(dbUser);
   verifyPasswordMock.mockResolvedValue(true);
+  lockMock.mockResolvedValue([{ passwordHash: 'real-hash' }]);
 });
 
 afterEach(() => {
@@ -193,6 +197,13 @@ describe('refresh: failures', () => {
     await expect(refresh(oldToken)).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
     expect(createTokenMock).not.toHaveBeenCalled();
   });
+
+  it('answers 401 and writes nothing when the account is anonymized meanwhile', async () => {
+    lockMock.mockResolvedValue([]);
+    await expect(refresh(oldToken)).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    expect(revokeTokenMock).not.toHaveBeenCalled();
+    expect(createTokenMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('logout', () => {
@@ -272,6 +283,7 @@ describe('changePassword', () => {
     expect(updateUserMock).not.toHaveBeenCalled();
     expect(revokeTokenMock).not.toHaveBeenCalled();
     expect(createTokenMock).not.toHaveBeenCalled();
+    expect(updateResetMock).not.toHaveBeenCalled();
   };
 
   beforeEach(() => {
@@ -303,6 +315,18 @@ describe('changePassword', () => {
       verifyPasswordMock.mockResolvedValue(false);
       await expect(changePassword('001', change)).rejects.toMatchObject(wrongPasswordError);
       expect(hashPasswordMock).not.toHaveBeenCalled();
+      expectNoWrite();
+    });
+
+    it('answers 401 when the account is anonymized meanwhile, and writes nothing', async () => {
+      lockMock.mockResolvedValue([]);
+      await expect(changePassword('001', change)).rejects.toMatchObject(sessionError);
+      expectNoWrite();
+    });
+
+    it('answers 400 incorrect when the password changed since the check, and writes nothing', async () => {
+      lockMock.mockResolvedValue([{ passwordHash: 'changed-meanwhile' }]);
+      await expect(changePassword('001', change)).rejects.toMatchObject(wrongPasswordError);
       expectNoWrite();
     });
 
@@ -342,6 +366,13 @@ describe('changePassword', () => {
       expect(update).toBeLessThan(revoke);
       expect(revoke).toBeLessThan(create);
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('invalidates the reset links still open', async () => {
+      await changePassword('001', change);
+      const { where, data } = updateResetMock.mock.lastCall![0];
+      expect(where).toEqual({ userId: '001', usedAt: null });
+      expect(data.usedAt).toBeInstanceOf(Date);
     });
 
     it('returns the raw refresh token; only its SHA-256 hash is stored, valid 7 days', async () => {
@@ -503,6 +534,13 @@ describe('resetPassword', () => {
       expect(updateResetMock).toHaveBeenCalledTimes(1);
       expect(updateUserMock).not.toHaveBeenCalled();
       expect(revokeTokenMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 when the account is anonymized meanwhile, and writes nothing', async () => {
+      lockMock.mockResolvedValue([]);
+      await expect(resetPassword(reset)).rejects.toMatchObject(invalidLinkError);
+      expect(updateResetMock).not.toHaveBeenCalled();
+      expect(updateUserMock).not.toHaveBeenCalled();
     });
   });
 

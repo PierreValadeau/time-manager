@@ -28,6 +28,21 @@ async function revokeAllRefreshTokens(userId: string, db: Prisma.TransactionClie
     });
 }
 
+// Taken first: without it, a refresh in progress could leave a live session behind a password reset
+async function lockActiveUser(userId: string, tx: Prisma.TransactionClient) {
+    const [user] = await tx.$queryRaw<{ passwordHash: string | null }[]>`
+        SELECT password_hash AS "passwordHash" FROM users
+        WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+    return user;
+}
+
+async function invalidateResetLinks(userId: string, tx: Prisma.TransactionClient) {
+    await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: new Date() },
+    });
+}
+
 //same error for every failure 
 const invalidCredentials = () => 
     new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect'); 
@@ -135,6 +150,8 @@ export async function refresh(refreshToken: unknown) {
     // Revoke the old token and issue the new one as a single unit:
     // if the insert fails, PostgreSQL rolls the revocation back and the old token stays valid
     const newRefreshToken = await prisma.$transaction(async tx => {
+        if (!(await lockActiveUser(row.user.id, tx))) throw invalidSession();
+
         // revokedAt: null in the filter: of two concurrent refreshes, only one gets count === 1
         const revoked = await tx.refreshToken.updateMany({
             where: { id: row.id, revokedAt: null },
@@ -198,10 +215,18 @@ export async function changePassword(userId: string, { currentPassword, newPassw
     const passwordHash = await hashPassword(newPassword);
 
     return prisma.$transaction(async tx => {
+        const locked = await lockActiveUser(userId, tx);
+        if (!locked) throw invalidSession();
+        // Changed since the check above: the password given is no longer the current one
+        if (locked.passwordHash !== user.passwordHash) throw wrongCurrentPassword();
+
         await tx.user.update({
             where: { id: userId },
             data: { passwordHash }
         });
+
+        // A link sent before the change must not set another password afterwards
+        await invalidateResetLinks(userId, tx);
 
         await revokeAllRefreshTokens(userId, tx);
 
@@ -230,10 +255,7 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
 
     await prisma.$transaction(async tx => {
         // Only the latest link works: any link still unused is invalidated
-        await tx.passwordResetToken.updateMany({
-            where: { userId: user.id, usedAt: null },
-            data: { usedAt: new Date() },
-        });
+        await invalidateResetLinks(user.id, tx);
 
         await tx.passwordResetToken.create({
             data: { userId: user.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
@@ -268,6 +290,8 @@ export async function resetPassword({ token, newPassword }: ResetPasswordInput) 
     const passwordHash = await hashPassword(newPassword);
 
     await prisma.$transaction(async tx => {
+        if (!(await lockActiveUser(row.userId, tx))) throw invalidResetLink();
+
         // usedAt: null in the filter: of two concurrent resets with the same link, only one gets count === 1
         const consumed = await tx.passwordResetToken.updateMany({
             where: { id: row.id, usedAt: null },
@@ -277,10 +301,7 @@ export async function resetPassword({ token, newPassword }: ResetPasswordInput) 
         if (consumed.count !== 1) throw invalidResetLink();
 
         // Any other link still open must not work once the password is changed
-        await tx.passwordResetToken.updateMany({
-            where: { userId: row.userId, usedAt: null },
-            data: { usedAt: new Date() },
-        });
+        await invalidateResetLinks(row.userId, tx);
 
         await tx.user.update({
             where: { id: row.userId },
