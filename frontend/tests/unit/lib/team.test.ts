@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPercent, fromLocalInput, sessionLabel, toLocalInput, type TeamSession } from '../../../src/lib/team';
+import { editedInstant, formatPercent, fromLocalInput, sessionLabel, toLocalInput, type TeamSession } from '../../../src/lib/team';
 
 const session = (clockIn: Date, clockOut: Date | null): TeamSession => ({
   id: 's1',
@@ -20,6 +20,18 @@ describe('toLocalInput / fromLocalInput', () => {
 
   it('follows the summer offset', () => {
     expect(fromLocalInput('2026-07-01T09:00')).toBe('2026-07-01T07:00:00.000Z');
+  });
+});
+
+describe('editedInstant', () => {
+  it('keeps the exact instant of an untouched field, converts an edited one', () => {
+    expect(editedInstant('2026-11-16T08:05', '2026-11-16T07:05:42.000Z')).toBe('2026-11-16T07:05:42.000Z');
+    expect(editedInstant('2026-11-16T08:06', '2026-11-16T07:05:42.000Z')).toBe('2026-11-16T07:06:00.000Z');
+    expect(editedInstant('2026-11-16T08:05', null)).toBe('2026-11-16T07:05:00.000Z');
+  });
+
+  it('keeps the second 02:30 of the night the clocks go back', () => {
+    expect(editedInstant('2026-10-25T02:30', '2026-10-25T01:30:00.000Z')).toBe('2026-10-25T01:30:00.000Z');
   });
 });
 

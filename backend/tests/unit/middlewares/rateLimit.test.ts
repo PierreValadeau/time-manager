@@ -6,6 +6,9 @@ import {
   API_LIMIT_PER_MINUTE,
   apiLimiter,
   authLimiter,
+  CHANGE_PASSWORD_LIMIT,
+  changePasswordLimiter,
+  forgotPasswordLimiter,
   USER_LIMIT_PER_MINUTE,
   userLimiter,
 } from '../../../src/middlewares/rateLimit';
@@ -30,7 +33,17 @@ const buildApp = () => {
 
   app.post('/login', authLimiter, (_req, _res, next) => {
     next(new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect')); 
-  }); 
+  });
+
+  // Fails like a wrong current password, unless the x-correct header is set
+  app.put('/password', changePasswordLimiter, (req, res, next) => {
+    if (req.header('x-correct')) return void res.sendStatus(204);
+    next(new AppError(400, 'VALIDATION_ERROR', 'Mot de passe actuel incorrect'));
+  });
+
+  app.post('/forgot', forgotPasswordLimiter, (_req, res) => {
+    res.sendStatus(202);
+  });
 
   app.use(errorHandler);
   return app;
@@ -50,6 +63,9 @@ afterAll(() => {
 
 beforeEach(async () => {
   await Promise.all(['user:alice', 'user:bob'].map(key => userLimiter.resetKey(key)));
+  await Promise.all(
+    ['change-password:alice', 'change-password:bob'].map(key => changePasswordLimiter.resetKey(key)),
+  );
 });
 
 const get = async (user?: string) => {
@@ -109,6 +125,74 @@ describe('authLimiter', () => {
     const res = await fetch(`${baseUrl}/login`, { method: 'POST' }); 
     expect(res.status).toBe(429); 
     expect((await res.json()).error.code).toBe('RATE_LIMITED'); 
-    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60); 
-  }); 
-}); 
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
+  });
+});
+
+describe('changePasswordLimiter', () => {
+  const putPassword = async (user: string) => {
+    const res = await fetch(`${baseUrl}/password`, { method: 'PUT', headers: { 'x-user': user } });
+    return { status: res.status, headers: res.headers, body: await res.json() };
+  };
+
+  // Uses up the attempts of a user, each one failing with 400
+  const exhaustAttempts = async (user: string) => {
+    for (let i = 0; i < CHANGE_PASSWORD_LIMIT; i++) {
+      expect((await putPassword(user)).status).toBe(400);
+    }
+  };
+
+  it('does not count the successful changes', async () => {
+    for (let i = 0; i < CHANGE_PASSWORD_LIMIT + 1; i++) {
+      const res = await fetch(`${baseUrl}/password`, { method: 'PUT', headers: { 'x-user': 'alice', 'x-correct': '1' } });
+      expect(res.status).toBe(204);
+    }
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+  });
+
+  it('answers 429 RATE_LIMITED on the 6th attempt within 15 minutes, failed attempts included', async () => {
+    // PR #35 review: same limit as the login (contract, section 3), against brute force
+    expect(CHANGE_PASSWORD_LIMIT).toBe(5);
+    await exhaustAttempts('alice');
+
+    const res = await putPassword('alice');
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
+  });
+
+  it('counts each user separately, even from the same IP', async () => {
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+    expect((await putPassword('bob')).status).toBe(400);
+  });
+
+  it('does not share its counter with userLimiter', async () => {
+    await exhaustAttempts('alice');
+    expect((await putPassword('alice')).status).toBe(429);
+    // The rest of the app stays usable
+    expect((await get('alice')).status).toBe(200);
+  });
+});
+
+describe('forgotPasswordLimiter', () => {
+  // A single test: both limiters count per IP and cannot be reset between tests from here
+  it('counts its own 5 attempts per 15 minutes, separately from authLimiter', async () => {
+    // Login blocked first: a shared counter would refuse "forgot password" right away
+    let login = 0;
+    for (let i = 0; i < 6; i++) {
+      login = (await fetch(`${baseUrl}/login`, { method: 'POST' })).status;
+    }
+    expect(login).toBe(429);
+
+    for (let i = 0; i < 5; i++) {
+      expect((await fetch(`${baseUrl}/forgot`, { method: 'POST' })).status).toBe(202);
+    }
+
+    const res = await fetch(`${baseUrl}/forgot`, { method: 'POST' });
+    expect(res.status).toBe(429);
+    expect((await res.json()).error.code).toBe('RATE_LIMITED');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(14 * 60);
+  });
+});

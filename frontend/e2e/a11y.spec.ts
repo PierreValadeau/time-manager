@@ -11,6 +11,9 @@ type Session = Role | 'anonymous';
 // Main pages of the app: add each new page here, with the session it needs
 const PAGES: { name: string; path: string; session: Session; ready?: (page: Page) => Locator }[] = [
   { name: 'Connexion', path: '/connexion', session: 'anonymous' },
+  { name: 'Mot de passe oublié', path: '/mot-de-passe-oublie', session: 'anonymous' },
+  // Without a token: the page removes it from the URL, which must not change here
+  { name: 'Nouveau mot de passe (lien invalide)', path: '/reset-password', session: 'anonymous' },
   { name: 'Accueil', path: '/', session: 'employee' },
   {
     name: 'Mes heures',

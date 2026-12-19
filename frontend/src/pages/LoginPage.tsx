@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
-import { ClockIcon, WindowsLogoIcon } from '@phosphor-icons/react';
+import { WindowsLogoIcon } from '@phosphor-icons/react';
 import { useAuth } from '../auth/auth-context';
 import { LOGIN_PATH, type LoginLocationState } from '../auth/guards';
 import { microsoftErrorMessage } from '../auth/microsoft-errors';
+import AuthLayout from '../components/AuthLayout';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { APP_NAME, usePageTitle } from '../lib/page-title';
+import { emailError } from '../lib/validation';
 import '../auth/guards.css';
-import './LoginPage.css';
 
 // Full page navigation: the backend redirects to Microsoft, then back to the app (KAN-19)
 export const MICROSOFT_LOGIN_URL = '/api/v1/auth/microsoft';
@@ -26,18 +26,11 @@ function useMicrosoftError(): { hasError: boolean; message: string } {
   return { hasError: code !== null, message };
 }
 
-// Loose check, the backend has the final word
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 type FieldErrors = { email?: string; password?: string };
 
 function validate(email: string, password: string): FieldErrors {
   const errors: FieldErrors = {};
-  if (!email) {
-    errors.email = 'Saisissez votre email.';
-  } else if (!EMAIL_PATTERN.test(email)) {
-    errors.email = 'Saisissez un email valide, par exemple prenom.nom@trinity.market.';
-  }
+  errors.email = emailError(email);
   if (!password) {
     errors.password = 'Saisissez votre mot de passe.';
   }
@@ -59,17 +52,6 @@ function useRedirectTarget(): string {
   const state = useLocation().state as LoginLocationState | null;
   const from = state?.from;
   return from && from.startsWith('/') && !from.startsWith(LOGIN_PATH) ? from : '/';
-}
-
-const timeFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
-
-function useCurrentTime(): string {
-  const [time, setTime] = useState(() => timeFormat.format(new Date()));
-  useEffect(() => {
-    const timer = setInterval(() => setTime(timeFormat.format(new Date())), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return time;
 }
 
 function LoginForm() {
@@ -113,7 +95,7 @@ function LoginForm() {
   };
 
   return (
-    <form className="login-form" noValidate onSubmit={handleSubmit}>
+    <form className="auth-form" noValidate onSubmit={handleSubmit}>
       <RequiredFieldsNote />
       <TextField
         ref={emailRef}
@@ -139,11 +121,11 @@ function LoginForm() {
       />
       {/* Kept mounted so the message is announced when it appears */}
       <Alert tone="error">{formError}</Alert>
-      <div className="login-actions">
+      <div className="auth-actions">
         <Button type="submit" loading={pending}>
           Se connecter
         </Button>
-        <Link to={FORGOT_PASSWORD_PATH} className="login-link">
+        <Link to={FORGOT_PASSWORD_PATH} className="auth-link">
           Mot de passe oublié ?
         </Link>
       </div>
@@ -152,10 +134,8 @@ function LoginForm() {
 }
 
 function LoginPage() {
-  const title = usePageTitle();
   const auth = useAuth();
   const redirectTo = useRedirectTarget();
-  const time = useCurrentTime();
   const microsoftError = useMicrosoftError();
 
   if (auth.status === 'authenticated') {
@@ -171,41 +151,18 @@ function LoginPage() {
   }
 
   return (
-    <div className="login-page">
-      <main id="main" className="login-main">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <ClockIcon size={16} />
-          </span>
-          <span className="brand-name">{APP_NAME}</span>
-        </div>
+    <AuthLayout intro="Utilisez votre compte Trinity Market. Les comptes sont créés par votre manager.">
+      {microsoftError.hasError && <Alert tone="error">{microsoftError.message}</Alert>}
 
-        <div className="login-intro">
-          <h1>{title}</h1>
-          <p className="text-muted">Utilisez votre compte Trinity Market. Les comptes sont créés par votre manager.</p>
-        </div>
+      <a href={MICROSOFT_LOGIN_URL} className="btn btn-secondary btn-block">
+        <WindowsLogoIcon size={18} aria-hidden="true" />
+        Se connecter avec Microsoft
+      </a>
 
-        {microsoftError.hasError && <Alert tone="error">{microsoftError.message}</Alert>}
+      <p className="auth-separator">ou par email</p>
 
-        <a href={MICROSOFT_LOGIN_URL} className="btn btn-secondary btn-block">
-          <WindowsLogoIcon size={18} aria-hidden="true" />
-          Se connecter avec Microsoft
-        </a>
-
-        <p className="login-separator">ou par email</p>
-
-        <LoginForm />
-      </main>
-
-      {/* Decorative panel, hidden on small screens */}
-      <div className="login-aside" aria-hidden="true">
-        <p className="login-clock">{time}</p>
-        <span className="login-rule" />
-        <p className="login-tagline">
-          Pointez en un geste. Vos heures sont comptées au plus juste, conformément au droit du travail.
-        </p>
-      </div>
-    </div>
+      <LoginForm />
+    </AuthLayout>
   );
 }
 

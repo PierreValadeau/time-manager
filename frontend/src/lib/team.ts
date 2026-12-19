@@ -51,13 +51,24 @@ export const TEAMS_KEY = ['teams'] as const;
 
 const MAX_LIMIT = 100;
 
+async function fetchAllTeams(): Promise<TeamListItem[]> {
+  const fetchPage = (page: number) =>
+    api.get<Paginated<TeamListItem>>(`/teams?page=${page}&limit=${MAX_LIMIT}`);
+  const first = await fetchPage(1);
+  const pageCount = Math.ceil(first.meta.total / MAX_LIMIT);
+  const others = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => fetchPage(i + 2))
+  );
+  return [first, ...others].flatMap(page => page.data);
+}
+
 // A manager sees every team in GET /teams but only reads the ones they manage
 export function useManagedTeams(user: User) {
   return useQuery({
     queryKey: [...TEAMS_KEY, 'list'],
-    queryFn: () => api.get<Paginated<TeamListItem>>(`/teams?limit=${MAX_LIMIT}`),
-    select: page =>
-      user.role === 'admin' ? page.data : page.data.filter(team => team.manager.id === user.id),
+    queryFn: fetchAllTeams,
+    select: teams =>
+      user.role === 'admin' ? teams : teams.filter(team => team.manager.id === user.id),
   });
 }
 
@@ -77,7 +88,7 @@ export function useTeamReport(teamId: string, from: string, to: string) {
   });
 }
 
-// Sessions to correct, most recent first
+// Sessions to correct, most recent first: meta.total can exceed the page
 export function useTeamAnomalies(teamId: string, from: string, to: string) {
   return useQuery({
     queryKey: [...TEAMS_KEY, teamId, 'anomalies', from, to],
@@ -89,12 +100,16 @@ export function useTeamAnomalies(teamId: string, from: string, to: string) {
 }
 
 // A corrected session leaves the anomalies and enters the averages and KPIs
-export function useCorrectSession() {
+export function useCorrectSession(onCorrected: (session: TeamSession) => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: Correction & { id: string }) =>
-      api.put<Session>(`/clocks/${id}`, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: TEAMS_KEY }),
+    mutationFn: ({ session, correction }: { session: TeamSession; correction: Correction }) =>
+      api.put<Session>(`/clocks/${session.id}`, correction),
+    onSuccess: (_, { session }) => {
+      // Not awaited: the confirmation must not depend on the refetches
+      void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
+      onCorrected(session);
+    },
   });
 }
 
@@ -111,6 +126,11 @@ export function toLocalInput(iso: string): string {
 // A datetime-local value has no offset: new Date() reads it as local time
 export function fromLocalInput(value: string): string {
   return new Date(value).toISOString();
+}
+
+// An untouched field keeps its exact instant: the input drops the seconds and the DST offset
+export function editedInstant(value: string, original: string | null): string {
+  return original && toLocalInput(original) === value ? original : fromLocalInput(value);
 }
 
 // 91.4 -> "91,4 %", null -> "-"
