@@ -1,0 +1,564 @@
+import { WarningCircleIcon } from '@phosphor-icons/react';
+import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useSearchParams } from 'react-router';
+import { useCurrentUser } from '../auth/auth-context';
+import PeriodPicker from '../components/PeriodPicker';
+import {
+  Alert,
+  Button,
+  RequiredFieldsNote,
+  SelectField,
+  Table,
+  TextField,
+  useToast,
+  type TableColumn,
+} from '../components/ui';
+import { ApiError } from '../lib/api';
+import type { Paginated } from '../lib/clocks';
+import {
+  ANOMALY_LOOKBACK_DAYS,
+  appDay,
+  isPeriodPreset,
+  lastDays,
+  parseDay,
+  rangeFor,
+  type PeriodPreset,
+} from '../lib/periods';
+import {
+  editedInstant,
+  formatPercent,
+  fullName,
+  sessionLabel,
+  toLocalInput,
+  useCorrectSession,
+  useManagedTeams,
+  useTeamAnomalies,
+  useTeamReport,
+  useTeamSummary,
+  type TeamSession,
+  type TeamSummary,
+} from '../lib/team';
+import { formatDuration, useNow } from '../lib/time';
+import './TeamDashboardPage.css';
+
+const TEAM_PARAM = 'equipe';
+const PERIOD_PARAM = 'periode';
+// Complete weeks give the weekly average and overtime something to measure
+const DEFAULT_TEAM_PERIOD: PeriodPreset = 'last-30-days';
+const EMPTY = '-';
+const MAX_REASON_LENGTH = 500;
+const MAX_BANNER_LINKS = 5;
+
+const NOTHING_DAILY = 'Aucun jour travaillé et terminé sur la période.';
+const NOTHING_WEEKLY = 'Aucune semaine complète et terminée sur la période.';
+
+const minutesOrEmpty = (minutes: number | null) =>
+  minutes === null ? EMPTY : formatDuration(minutes);
+
+function plural(count: number, singular: string, pluralForm = `${singular}s`) {
+  return `${count} ${count > 1 ? pluralForm : singular}`;
+}
+
+// A failed refresh keeps what is already on screen, an open form included
+function LoadError({
+  message,
+  hasData,
+  onRetry,
+}: {
+  message: string;
+  hasData: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="team-error">
+      <Alert tone="error">
+        {hasData ? `${message} Les données affichées peuvent dater.` : message}
+      </Alert>
+      <Button variant="secondary" onClick={onRetry}>
+        Réessayer
+      </Button>
+    </div>
+  );
+}
+
+function Kpi({ label, value, empty }: { label: string; value: string; empty?: string }) {
+  return (
+    <div className="card team-kpi">
+      <dt className="card-kicker">{label}</dt>
+      <dd className="team-kpi-value">{value}</dd>
+      {value === EMPTY && empty && <dd className="field-hint">{empty}</dd>}
+    </div>
+  );
+}
+
+function Indicators({ teamId, from, to }: { teamId: string; from: string; to: string }) {
+  const titleId = useId();
+  const summary = useTeamSummary(teamId, from, to);
+  const report = useTeamReport(teamId, from, to);
+
+  const hasData = Boolean(summary.data && report.data);
+  const isError = summary.isError || report.isError;
+
+  let content;
+  if (!summary.data || !report.data) {
+    content = !isError && <p className="card text-muted">Chargement des indicateurs…</p>;
+  } else {
+    const { punctualityRate, overtimeMinutes } = report.data.kpis;
+    content = (
+      <div
+        aria-busy={summary.isPlaceholderData || report.isPlaceholderData}
+        className="team-indicators"
+      >
+        <dl className="team-kpis">
+          <Kpi
+            label="Ponctualité"
+            value={formatPercent(punctualityRate.value)}
+            empty="Aucun jour travaillé sur la période."
+          />
+          <Kpi
+            label="Heures supplémentaires"
+            value={minutesOrEmpty(overtimeMinutes.value)}
+            empty={NOTHING_WEEKLY}
+          />
+          <Kpi
+            label="Moyenne par jour"
+            value={minutesOrEmpty(summary.data.averageDailyMinutes)}
+            empty={NOTHING_DAILY}
+          />
+          <Kpi
+            label="Moyenne par semaine"
+            value={minutesOrEmpty(summary.data.averageWeeklyMinutes)}
+            empty={NOTHING_WEEKLY}
+          />
+        </dl>
+        <Members summary={summary.data} />
+      </div>
+    );
+  }
+
+  return (
+    <section aria-labelledby={titleId} className="team-section">
+      <h2 id={titleId}>Indicateurs</h2>
+      {isError && (
+        <div className="card">
+          <LoadError
+            message="Impossible de charger les indicateurs de l’équipe."
+            hasData={hasData}
+            onRetry={() => {
+              void summary.refetch();
+              void report.refetch();
+            }}
+          />
+        </div>
+      )}
+      {content}
+    </section>
+  );
+}
+
+type MemberRow = TeamSummary['members'][number];
+
+const MEMBER_COLUMNS: TableColumn<MemberRow>[] = [
+  { key: 'name', header: 'Membre', render: fullName },
+  {
+    key: 'daily',
+    header: 'Moyenne par jour',
+    align: 'end',
+    render: row => minutesOrEmpty(row.averageDailyMinutes),
+  },
+  {
+    key: 'weekly',
+    header: 'Moyenne par semaine',
+    align: 'end',
+    render: row => minutesOrEmpty(row.averageWeeklyMinutes),
+  },
+];
+
+function Members({ summary }: { summary: TeamSummary }) {
+  const titleId = useId();
+  return (
+    <section className="card" aria-labelledby={titleId}>
+      <h3 id={titleId}>Détail par membre</h3>
+      <Table
+        caption="Moyennes par membre"
+        columns={MEMBER_COLUMNS}
+        rows={summary.members}
+        getRowKey={row => row.userId}
+        emptyMessage="Cette équipe n’a aucun membre."
+      />
+      <p className="field-hint">
+        « {EMPTY} » : rien à mesurer. Le jour et la semaine en cours ne sont pas comptés, ni ceux
+        qui contiennent une session à corriger.
+      </p>
+    </section>
+  );
+}
+
+// "N sessions à corriger": visible on arrival, one link per session
+function AnomalyBanner({
+  page,
+  onOpen,
+}: {
+  page: Paginated<TeamSession> | undefined;
+  onOpen: (id: string) => void;
+}) {
+  const listId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const sessions = page?.data ?? [];
+  const total = page?.meta.total ?? 0;
+  const hiddenCount = sessions.length - MAX_BANNER_LINKS;
+  return (
+    <div className="team-banner" data-empty={total === 0 || undefined}>
+      <Alert tone="info" icon={WarningCircleIcon}>
+        {total > 0 &&
+          `${plural(total, 'session', 'sessions')} à corriger sur les ${ANOMALY_LOOKBACK_DAYS} derniers jours : ` +
+            'elles ne comptent pas dans les indicateurs.'}
+      </Alert>
+      {sessions.length > 0 && (
+        <ul id={listId} className="team-banner-links">
+          {(expanded ? sessions : sessions.slice(0, MAX_BANNER_LINKS)).map(session => (
+            <li key={session.id}>
+              <a href={`#session-${session.id}`} onClick={() => onOpen(session.id)}>
+                {sessionLabel(session)}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hiddenCount > 0 && (
+        <Button
+          variant="ghost"
+          className="team-banner-toggle"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Afficher moins de sessions' : `Afficher ${plural(hiddenCount, 'autre session', 'autres sessions')}`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function correctionError(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'La correction a échoué. Réessayez.';
+  if (error.code === 'VALIDATION_ERROR' && error.details?.some(d => d.field === 'clockOut'))
+    return 'Le départ doit être après l’arrivée et ne peut pas être dans le futur.';
+  if ([403, 404, 409, 429].includes(error.status)) return error.message;
+  return 'La correction a échoué. Réessayez.';
+}
+
+type CorrectionState = ReturnType<typeof useCorrectSession>;
+
+function CorrectionForm({
+  session,
+  id,
+  correct,
+  onCancel,
+}: {
+  session: TeamSession;
+  id: string;
+  correct: CorrectionState;
+  onCancel: () => void;
+}) {
+  const [clockIn, setClockIn] = useState(toLocalInput(session.clockIn));
+  const [clockOut, setClockOut] = useState(session.clockOut ? toLocalInput(session.clockOut) : '');
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<{ clockOut?: string; reason?: string }>({});
+  const max = toLocalInput(new Date().toISOString());
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (correct.isPending) return;
+    // Same rules as the API, checked first for a precise message
+    const next: typeof errors = {};
+    const times = clockIn &&
+      clockOut && {
+        clockIn: editedInstant(clockIn, session.clockIn),
+        clockOut: editedInstant(clockOut, session.clockOut),
+      };
+    if (!times) next.clockOut = 'Renseignez l’arrivée et le départ.';
+    else if (Date.parse(times.clockOut) <= Date.parse(times.clockIn))
+      next.clockOut = 'Le départ doit être après l’arrivée.';
+    else if (Date.parse(times.clockOut) > Date.now())
+      next.clockOut = 'Le départ ne peut pas être dans le futur.';
+    if (!reason.trim()) next.reason = 'Indiquez le motif de la correction.';
+    setErrors(next);
+    if (!times || next.clockOut || next.reason) return;
+    correct.mutate({ session, correction: { ...times, reason } });
+  };
+
+  return (
+    <form id={id} className="team-correction" onSubmit={handleSubmit} noValidate>
+      <RequiredFieldsNote />
+      <div className="team-correction-times">
+        <TextField
+          label="Arrivée"
+          type="datetime-local"
+          required
+          max={max}
+          value={clockIn}
+          onChange={event => setClockIn(event.target.value)}
+        />
+        <TextField
+          label="Départ"
+          type="datetime-local"
+          required
+          max={max}
+          value={clockOut}
+          error={errors.clockOut}
+          onChange={event => setClockOut(event.target.value)}
+        />
+      </div>
+      <TextField
+        label="Motif"
+        hint="Enregistré avec la session."
+        required
+        maxLength={MAX_REASON_LENGTH}
+        error={errors.reason}
+        value={reason}
+        onChange={event => setReason(event.target.value)}
+      />
+      <Alert tone="error">
+        {correct.isError &&
+          correct.variables.session.id === session.id &&
+          correctionError(correct.error)}
+      </Alert>
+      <div className="team-correction-actions">
+        <Button type="submit" loading={correct.isPending}>
+          Enregistrer la correction
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          Annuler
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function SessionItem({
+  session,
+  open,
+  setOpenId,
+  correct,
+}: {
+  session: TeamSession;
+  open: boolean;
+  setOpenId: (id: string | null) => void;
+  correct: CorrectionState;
+}) {
+  const formId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  return (
+    // Target of the banner links
+    <li id={`session-${session.id}`} className="team-session" tabIndex={-1}>
+      <div className="team-session-head">
+        <span>{sessionLabel(session)}</span>
+        <Button
+          ref={toggleRef}
+          variant="secondary"
+          aria-expanded={open}
+          aria-controls={open ? formId : undefined}
+          onClick={() => setOpenId(open ? null : session.id)}
+        >
+          Corriger <span className="visually-hidden">la session de {fullName(session.user)}</span>
+        </Button>
+      </div>
+      {open && (
+        <CorrectionForm
+          session={session}
+          id={formId}
+          correct={correct}
+          onCancel={() => {
+            setOpenId(null);
+            toggleRef.current?.focus();
+          }}
+        />
+      )}
+    </li>
+  );
+}
+
+function SessionsToCorrect({
+  page,
+  isError,
+  retry,
+  openId,
+  setOpenId,
+  correct,
+  headingRef,
+}: {
+  page: Paginated<TeamSession> | undefined;
+  isError: boolean;
+  retry: () => void;
+  openId: string | null;
+  setOpenId: (id: string | null) => void;
+  correct: CorrectionState;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const titleId = useId();
+  const sessions = page?.data;
+  const failed = correct.isError ? correct.variables.session : undefined;
+  // Closed form, or session gone from the list: the form cannot show its error
+  const orphanError =
+    failed && !(failed.id === openId && sessions?.some(session => session.id === failed.id));
+
+  let content;
+  if (!page || !sessions) {
+    content = !isError && <p className="text-muted">Chargement des sessions…</p>;
+  } else if (sessions.length === 0) {
+    content = (
+      <p className="text-muted">
+        Aucune session à corriger sur les {ANOMALY_LOOKBACK_DAYS} derniers jours.
+      </p>
+    );
+  } else {
+    content = (
+      <>
+        {page.meta.total > sessions.length && (
+          <p className="text-muted">
+            Les {sessions.length} sessions les plus récentes sur {page.meta.total} sont affichées.
+            Les suivantes apparaîtront au fil des corrections.
+          </p>
+        )}
+        <ul className="team-sessions">
+          {sessions.map(session => (
+            <SessionItem
+              key={session.id}
+              session={session}
+              open={openId === session.id}
+              setOpenId={setOpenId}
+              correct={correct}
+            />
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  return (
+    <section aria-labelledby={titleId} className="card team-section">
+      <h2 id={titleId} ref={headingRef} tabIndex={-1}>
+        Sessions à corriger
+      </h2>
+      <Alert tone="error">
+        {orphanError && `Session de ${fullName(failed.user)} : ${correctionError(correct.error)}`}
+      </Alert>
+      {isError && (
+        <LoadError
+          message="Impossible de charger les sessions à corriger."
+          hasData={Boolean(page)}
+          onRetry={retry}
+        />
+      )}
+      {content}
+    </section>
+  );
+}
+
+function TeamDashboard({
+  teamId,
+  preset,
+  today,
+}: {
+  teamId: string;
+  preset: PeriodPreset;
+  today: string;
+}) {
+  const showToast = useToast();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const range = rangeFor(preset, parseDay(today));
+  const lookback = lastDays(parseDay(today), ANOMALY_LOOKBACK_DAYS);
+  const anomalies = useTeamAnomalies(teamId, lookback.from, lookback.to);
+  // Held here: a form can close or leave the list before the answer
+  const correct = useCorrectSession(session => {
+    showToast(`Session de ${fullName(session.user)} corrigée`);
+    // Another form may have been opened meanwhile: leave it and its focus alone
+    if (openId !== null && openId !== session.id) return;
+    setOpenId(null);
+    // The session leaves the list: keep the focus on something that stays
+    headingRef.current?.focus();
+  });
+
+  const openSession = (id: string | null) => {
+    if (id !== openId && !correct.isPending) correct.reset();
+    setOpenId(id);
+  };
+
+  return (
+    <>
+      <AnomalyBanner page={anomalies.data} onOpen={openSession} />
+      <Indicators teamId={teamId} from={range.from} to={range.to} />
+      <SessionsToCorrect
+        page={anomalies.data}
+        isError={anomalies.isError}
+        retry={() => anomalies.refetch()}
+        openId={openId}
+        setOpenId={openSession}
+        correct={correct}
+        headingRef={headingRef}
+      />
+    </>
+  );
+}
+
+function TeamDashboardPage() {
+  const user = useCurrentUser();
+  // Rolls the dates over at midnight
+  const today = appDay(useNow(60_000));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const teams = useManagedTeams(user);
+
+  const periodParam = searchParams.get(PERIOD_PARAM);
+  const preset = isPeriodPreset(periodParam) ? periodParam : DEFAULT_TEAM_PERIOD;
+
+  if (teams.isPending) return <p className="card text-muted">Chargement de vos équipes…</p>;
+  const loadError = teams.isError && (
+    <div className="card">
+      <LoadError
+        message="Impossible de charger vos équipes."
+        hasData={Boolean(teams.data)}
+        onRetry={() => void teams.refetch()}
+      />
+    </div>
+  );
+  if (!teams.data) return loadError;
+  if (teams.data.length === 0) {
+    return (
+      <p className="card text-muted">
+        {user.role === 'admin'
+          ? 'Aucune équipe n’existe pour l’instant.'
+          : 'Vous ne gérez aucune équipe pour l’instant.'}
+      </p>
+    );
+  }
+
+  const teamParam = searchParams.get(TEAM_PARAM);
+  const team = teams.data.find(t => t.id === teamParam) ?? teams.data[0];
+
+  const update = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set(key, value);
+    setSearchParams(next, { preventScrollReset: true });
+  };
+
+  return (
+    <div className="team-dashboard">
+      {loadError}
+      <div className="team-controls">
+        <SelectField
+          label="Équipe"
+          value={team.id}
+          options={teams.data.map(t => ({ value: t.id, label: t.name }))}
+          onChange={event => update(TEAM_PARAM, event.target.value)}
+        />
+        <PeriodPicker value={preset} onChange={next => update(PERIOD_PARAM, next)} />
+      </div>
+      {/* key: the open form belongs to one team */}
+      <TeamDashboard key={team.id} teamId={team.id} preset={preset} today={today} />
+    </div>
+  );
+}
+
+export default TeamDashboardPage;

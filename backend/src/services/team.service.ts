@@ -2,13 +2,20 @@ import { Prisma, type UserRole } from '@prisma/client';
 import AppError from '../errors/AppError';
 import { escapeLike } from '../lib/escapeLike';
 import prisma from '../lib/prisma';
+import type { ClockHistoryQuery } from '../schemas/clock.schema';
 import type {
   CreateTeamInput,
   ListTeamsQuery,
   TeamSummaryQuery,
   UpdateTeamInput,
 } from '../schemas/team.schema';
-import { clockInRange, type HistoryOptions } from './clock.service';
+import {
+  clockInRange,
+  listSessions,
+  type HistoryOptions,
+  type Paginated,
+  type SessionDto,
+} from './clock.service';
 import type { ClockSession } from './hours.service';
 import { computeTeamAverages, type TeamAverages } from './kpi.service';
 import { Caller, isTeamManager } from './scope.service';
@@ -332,4 +339,34 @@ export async function getTeamSummary(
     { from, to, timezone, now, anomalyThresholdHours }
   );
   return { teamId, from, to, ...averages };
+}
+
+type MemberName = { id: string; firstName: string; lastName: string };
+
+export type TeamSessionDto = SessionDto & { user: MemberName };
+
+// GET /teams/:id/clocks: sessions of the current members, e.g. ?status=anomaly for the manager dashboard
+export async function listTeamSessions(
+  actor: Caller,
+  teamId: string,
+  filters: ClockHistoryQuery,
+  options: HistoryOptions
+): Promise<Paginated<TeamSessionDto>> {
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { members: { select: { user: { select: teamSelect.members.select.user.select } } } },
+  });
+  if (!team) throw new AppError(404, 'NOT_FOUND', 'Équipe introuvable');
+
+  if (!(await isTeamManager(actor, teamId))) {
+    throw new AppError(403, 'FORBIDDEN', 'Droits insuffisants pour cette action');
+  }
+
+  const members = new Map(team.members.map(({ user }) => [user.id, user]));
+  if (members.size === 0) {
+    return { data: [], meta: { page: filters.page, limit: filters.limit, total: 0 } };
+  }
+
+  const { data, meta } = await listSessions([...members.keys()], filters, options);
+  return { data: data.map(session => ({ ...session, user: members.get(session.userId)! })), meta };
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
-import { createTeam, deleteTeam, getTeam, getTeamSummary, listTeams, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
+import { createTeam, deleteTeam, getTeam, getTeamSummary, listTeams, listTeamSessions, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
 
 // Real database, nothing mocked: the cascade and the unique constraint come from PostgreSQL
 const admin = { id: 'admin-id', role: 'admin' as const };
@@ -218,5 +218,44 @@ describe('getTeamSummary (PostgreSQL)', () => {
   it('answers 404 for an unknown team', async () => {
     const err = await getTeamSummary(admin, 'c0ffee00-0000-4000-8000-000000000001', query, options).catch(e => e);
     expect(err).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+});
+
+describe('listTeamSessions (PostgreSQL)', () => {
+  const options = { now: new Date('2026-11-04T12:00:00Z'), anomalyThresholdHours: 14, timezone: 'Europe/Paris' };
+
+  it('lists the anomalies of the current members only', async () => {
+    const manager = await createUser('manager@trinity.com', 'manager');
+    const member = await createUser('member@trinity.com', 'employee');
+    const outsider = await createUser('outsider@trinity.com', 'employee');
+    const team = await prisma.team.create({
+      data: { name: 'Team A', managerId: manager.id, members: { create: { userId: member.id } } },
+    });
+    // A 20 h session never corrected, a normal one, and an outsider's forgotten clock-out
+    const [anomaly] = await Promise.all([
+      prisma.clock.create({
+        data: { userId: member.id, clockIn: new Date('2026-11-02T07:00:00Z'), clockOut: new Date('2026-11-03T03:00:00Z') },
+      }),
+      prisma.clock.create({
+        data: { userId: member.id, clockIn: new Date('2026-11-03T07:00:00Z'), clockOut: new Date('2026-11-03T15:00:00Z') },
+      }),
+      prisma.clock.create({ data: { userId: outsider.id, clockIn: new Date('2026-11-01T07:00:00Z') } }),
+    ]);
+
+    const result = await listTeamSessions(
+      { id: manager.id, role: 'manager' },
+      team.id,
+      { status: 'anomaly', page: 1, limit: 20 },
+      options
+    );
+
+    expect(result.meta.total).toBe(1);
+    expect(result.data).toEqual([
+      expect.objectContaining({
+        id: anomaly.id,
+        status: 'anomaly',
+        user: { id: member.id, firstName: 'Test', lastName: 'employee' },
+      }),
+    ]);
   });
 });
