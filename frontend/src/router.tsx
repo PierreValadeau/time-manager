@@ -2,7 +2,9 @@ import { createBrowserRouter } from 'react-router';
 import Layout from './components/Layout';
 import { CLOCKING_ROLES } from './auth/auth-context';
 import { LOGIN_PATH, RequireAuth, RequireRole } from './auth/guards';
+import { ACCOUNT_PATH } from './lib/navigation';
 import type { RouteHandle } from './lib/page-title';
+import AccountPage from './pages/AccountPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import HomePage from './pages/HomePage';
 import LoginPage, { FORGOT_PASSWORD_PATH } from './pages/LoginPage';
@@ -37,6 +39,7 @@ export const router = createBrowserRouter([
               { path: 'mes-heures', element: <MyHoursPage />, handle: { title: 'Mes heures' } satisfies RouteHandle },
             ],
           },
+          { path: ACCOUNT_PATH, element: <AccountPage />, handle: { title: 'Mon compte' } satisfies RouteHandle },
           { path: '*', element: <NotFoundPage />, handle: { title: 'Page introuvable' } satisfies RouteHandle },
         ],
       },

@@ -11,6 +11,9 @@ export type NavItem = {
   roles?: readonly Role[];
 };
 
+// Opened from the user block of the layout, not from a navigation entry
+export const ACCOUNT_PATH = '/mon-compte';
+
 // Navigation entries: sidebar on desktop, tab bar on mobile
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Accueil', short: 'Accueil', icon: HouseIcon },
