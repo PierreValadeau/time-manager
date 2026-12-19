@@ -4,7 +4,7 @@ import { api } from './api';
 import type { Paginated, Session } from './clocks';
 import { formatTime, localDay } from './time';
 
-type Person = { id: string; firstName: string; lastName: string };
+export type Person = { id: string; firstName: string; lastName: string };
 
 // GET /teams list item (contract, section 5)
 export type TeamListItem = {
