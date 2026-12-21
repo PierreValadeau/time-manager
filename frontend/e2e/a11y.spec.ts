@@ -17,6 +17,10 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
   { name: 'Accueil', path: '/', session: 'employee' },
   { name: 'Mes heures', path: '/mes-heures', session: 'employee', ready: page => page.getByRole('table') },
   { name: 'Mon équipe', path: '/equipe', session: 'manager', ready: page => page.getByRole('table') },
+  { name: 'Équipes', path: '/equipes', session: 'manager', ready: page => page.getByRole('table') },
+  { name: 'Détail de l’équipe', path: '/equipes/team-1', session: 'manager', ready: page => page.getByRole('table') },
+  { name: 'Nouvelle équipe', path: '/equipes/nouvelle', session: 'manager', ready: page => page.getByLabel('Nom') },
+  { name: 'Modifier l’équipe', path: '/equipes/team-1/modifier', session: 'manager', ready: page => page.getByLabel('Nom') },
   { name: 'Page introuvable', path: '/page-inexistante', session: 'employee' },
 ];
 
@@ -100,6 +104,22 @@ async function mockApi(page: Page, session: Session) {
         data: [{ id: 'team-1', name: 'Support N1', description: null, manager: person(managerId, 'Camille'), memberCount: 2 }],
         meta: { page: 1, limit: 100, total: 1 },
       },
+    }),
+  );
+  await page.route('**/api/v1/teams/team-1', route =>
+    route.fulfill({
+      json: {
+        id: 'team-1',
+        name: 'Support N1',
+        description: 'Premier niveau',
+        manager: person(managerId, 'Camille'),
+        members: [person('u1', 'Bruno'), person('u2', 'Lina')],
+      },
+    }),
+  );
+  await page.route('**/api/v1/users?*', route =>
+    route.fulfill({
+      json: { data: [{ ...person('u9', 'Nadia'), role: 'manager' }], meta: { page: 1, limit: 100, total: 1 } },
     }),
   );
   await page.route('**/api/v1/teams/team-1/summary?*', route =>

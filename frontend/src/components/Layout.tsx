@@ -62,7 +62,7 @@ function Layout() {
         <Brand />
         <nav aria-label="Navigation principale" className="sidebar-nav">
           {navItems.map(({ to, label, icon: ItemIcon }) => (
-            <NavLink key={to} to={to} end className="sidebar-link">
+            <NavLink key={to} to={to} end={to === '/'} className="sidebar-link">
               <ItemIcon size={18} aria-hidden="true" />
               {label}
             </NavLink>
@@ -106,7 +106,7 @@ function Layout() {
 
         <nav aria-label="Navigation principale" className="tabbar">
           {navItems.map(({ to, short, icon: ItemIcon }) => (
-            <NavLink key={to} to={to} end className="tabbar-link">
+            <NavLink key={to} to={to} end={to === '/'} className="tabbar-link">
               <ItemIcon size={22} aria-hidden="true" />
               {short}
             </NavLink>

@@ -9,7 +9,11 @@ import LoginPage, { FORGOT_PASSWORD_PATH } from './pages/LoginPage';
 import MyHoursPage from './pages/MyHoursPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
+import TeamCreatePage from './pages/TeamCreatePage';
 import TeamDashboardPage from './pages/TeamDashboardPage';
+import TeamEditPage from './pages/TeamEditPage';
+import TeamPage from './pages/TeamPage';
+import TeamsPage from './pages/TeamsPage';
 
 export const router = createBrowserRouter([
   { path: LOGIN_PATH, element: <LoginPage />, handle: { title: 'Connexion' } satisfies RouteHandle },
@@ -41,8 +45,13 @@ export const router = createBrowserRouter([
             element: <RequireRole roles={MANAGER_ROLES} />,
             children: [
               { path: 'equipe', element: <TeamDashboardPage />, handle: { title: 'Mon équipe' } satisfies RouteHandle },
+              { path: 'equipes/nouvelle', element: <TeamCreatePage />, handle: { title: 'Nouvelle équipe' } satisfies RouteHandle },
+              { path: 'equipes/:id/modifier', element: <TeamEditPage />, handle: { title: 'Modifier l’équipe' } satisfies RouteHandle },
             ],
           },
+          // Every role: the API limits an employee to their own teams
+          { path: 'equipes', element: <TeamsPage />, handle: { title: 'Équipes' } satisfies RouteHandle },
+          { path: 'equipes/:id', element: <TeamPage />, handle: { title: 'Détail de l’équipe' } satisfies RouteHandle },
           { path: '*', element: <NotFoundPage />, handle: { title: 'Page introuvable' } satisfies RouteHandle },
         ],
       },

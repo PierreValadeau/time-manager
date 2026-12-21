@@ -17,6 +17,7 @@ function Button({
   block = false,
   type = 'button',
   disabled,
+  'aria-disabled': ariaDisabled,
   className,
   children,
   onClick,
@@ -24,16 +25,18 @@ function Button({
 }: ButtonProps) {
   const classes = ['btn', `btn-${variant}`, block && 'btn-block', className].filter(Boolean).join(' ');
 
+  const inactive = loading || ariaDisabled === true || ariaDisabled === 'true';
+
   return (
     <button
       {...rest}
       type={type}
       className={classes}
       disabled={disabled}
-      // aria-disabled rather than disabled: the button keeps keyboard focus during the request
-      aria-disabled={loading || undefined}
+      // aria-disabled rather than disabled: the button keeps keyboard focus
+      aria-disabled={inactive || undefined}
       aria-busy={loading || undefined}
-      onClick={loading ? (event) => event.preventDefault() : onClick}
+      onClick={inactive ? (event) => event.preventDefault() : onClick}
     >
       {children}
     </button>

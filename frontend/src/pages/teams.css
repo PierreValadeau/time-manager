@@ -1,0 +1,71 @@
+.teams {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.teams-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.teams-toolbar .search-form {
+  flex: 1 1 280px;
+}
+.teams-toolbar > .btn {
+  margin-top: 24px;
+}
+.teams-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.teams-results[aria-busy='true'] {
+  opacity: 0.7;
+  transition: opacity 0.2s;
+}
+
+.team-form {
+  max-width: 560px;
+}
+.team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.team-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.team-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.team-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px;
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.team-candidates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-candidates li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 56px;
+  border-top: 1px solid var(--color-divider);
+}
