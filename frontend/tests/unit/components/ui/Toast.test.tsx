@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, renderHook, screen } from '@testing-library/react';
-import ToastProvider, { TOAST_DURATION_MS } from '../../../../src/components/ui/ToastProvider';
+import ToastProvider, { ERROR_TOAST_DURATION_MS, TOAST_DURATION_MS } from '../../../../src/components/ui/ToastProvider';
 import { useToast } from '../../../../src/components/ui/toast-context';
 import Button from '../../../../src/components/ui/Button';
 
@@ -46,6 +46,16 @@ describe('Toast', () => {
     act(() => screen.getByRole('button').click());
     act(() => vi.advanceTimersByTime(200));
     expect(screen.getByRole('status')).toHaveTextContent('Arrivée enregistrée');
+  });
+
+  it('keeps an error longer than a confirmation', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useToast(), { wrapper: ToastProvider });
+    act(() => result.current('La correction a échoué', 'error'));
+    act(() => vi.advanceTimersByTime(TOAST_DURATION_MS));
+    expect(screen.getByRole('status')).toHaveTextContent('La correction a échoué');
+    act(() => vi.advanceTimersByTime(ERROR_TOAST_DURATION_MS));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('throws when used outside the provider', () => {

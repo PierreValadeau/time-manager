@@ -102,7 +102,10 @@ export function useTeamAnomalies(teamId: string, from: string, to: string) {
 }
 
 // A corrected session leaves the anomalies and enters the averages and KPIs
-export function useCorrectSession(onCorrected: (session: TeamSession) => void) {
+export function useCorrectSession(
+  onCorrected: (session: TeamSession) => void,
+  onRefused: (session: TeamSession, error: Error) => void
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ session, correction }: { session: TeamSession; correction: Correction }) =>
@@ -112,6 +115,7 @@ export function useCorrectSession(onCorrected: (session: TeamSession) => void) {
       void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
       onCorrected(session);
     },
+    onError: (error, { session }) => onRefused(session, error),
   });
 }
 
