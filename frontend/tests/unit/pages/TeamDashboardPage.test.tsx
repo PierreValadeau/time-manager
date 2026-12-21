@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -201,7 +201,7 @@ describe('TeamDashboardPage', () => {
     expect(kpi('Ponctualité')).toHaveTextContent('91,4 %');
     expect(kpi('Heures supplémentaires')).toHaveTextContent('1h15');
     expect(kpi('Moyenne par jour')).toHaveTextContent('7h18');
-    expect(kpi('Moyenne par semaine')).toHaveTextContent('-Aucune semaine complète et terminée sur la période.');
+    expect(kpi('Moyenne par semaine')).toHaveTextContent('-Aucune semaine complète, terminée et sans session à corriger sur la période.');
     expect(rows.map(cells)).toEqual([
       ['Bruno Durand', '7h11', '35h10'],
       ['Camille Durand', '-', '-'],
@@ -244,7 +244,10 @@ describe('TeamDashboardPage', () => {
   it('shows the sessions to correct on arrival, each with a link that opens its form', async () => {
     renderPage();
 
-    expect(await screen.findByText(/2 sessions à corriger sur les 90 derniers jours/)).toBeInTheDocument();
+    // Punctuality does count them
+    expect(await screen.findByText(/2 sessions à corriger sur les 90 derniers jours/)).toHaveTextContent(
+      'elles ne comptent ni dans les moyennes ni dans les heures supplémentaires.',
+    );
     const link = screen.getByRole('link', { name: 'Bruno Durand, lun. 16 nov., 09:00 - sans départ' });
     expect(link).toHaveAttribute('href', '#session-s2');
     expect(
@@ -423,6 +426,56 @@ describe('TeamDashboardPage', () => {
     await userEvent.click(within(item).getByRole('button', { name: 'Annuler' }));
     expect(within(item).queryByLabelText(/Motif/)).toBeNull();
     expect(within(item).getByRole('button', { name: /^Corriger/ })).toHaveFocus();
+  });
+
+  it('reports a refused correction even after a team change', async () => {
+    let answer!: (res: Response) => void;
+    putResponse = () => new Promise<Response>((resolve) => (answer = resolve));
+    renderPage();
+    await submit(await fillCorrection());
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Équipe' }), 'Logistique');
+    anomalies = [];
+
+    answer(apiError(409, 'CONFLICT', 'La session chevauche une autre session'));
+
+    expect(await screen.findByText('Session de Bruno Durand : La session chevauche une autre session')).toBeInTheDocument();
+    // Once read, it does not follow to the next team
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Équipe' }), 'Support N1');
+    await waitFor(() => expect(screen.queryByText(/La session chevauche/)).toBeNull());
+  });
+
+  it('leaves the focus alone when the user has moved on before the answer', async () => {
+    let answer!: (res: Response) => void;
+    putResponse = () => new Promise<Response>((resolve) => (answer = resolve));
+    renderPage();
+    const item = await fillCorrection();
+    await submit(item);
+    await userEvent.click(within(item).getByRole('button', { name: 'Annuler' }));
+    const select = screen.getByRole('combobox', { name: 'Équipe' });
+    select.focus();
+
+    answer(json(200, { ...anomalies[0], status: 'closed' }));
+
+    expect(await screen.findByText('Session de Bruno Durand corrigée')).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById('session-s2')).toBeNull());
+    expect(select).toHaveFocus();
+  });
+
+  it('keeps the open form when the dates change at midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30));
+    renderPage();
+    const item = await fillCorrection();
+    let answer!: (res: Response) => void;
+    overrideRoutes(['/clocks?'], () => new Promise<Response>((resolve) => (answer = resolve)));
+
+    act(() => void vi.advanceTimersByTime(60_000));
+
+    await waitFor(() => expect(calls('/clocks?').at(-1)).toContain('to=2026-11-19'));
+    expect(item).toBeInTheDocument();
+    answer(json(200, { data: anomalies, meta: { page: 1, limit: 100, total: 2 } }));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(within(item).getByLabelText(/Motif/)).toHaveValue('Oubli');
   });
 
   it('closes the form when the team changes', async () => {

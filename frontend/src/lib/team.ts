@@ -96,6 +96,8 @@ export function useTeamAnomalies(teamId: string, from: string, to: string) {
       api.get<Paginated<TeamSession>>(
         `/teams/${teamId}/clocks?status=anomaly&from=${from}&to=${to}&limit=${MAX_LIMIT}`
       ),
+    // The dates change at midnight: keeps the open form meanwhile
+    placeholderData: keepPreviousData,
   });
 }
 
