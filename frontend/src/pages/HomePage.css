@@ -9,9 +9,8 @@
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
-  align-items: flex-end;
-  justify-content: space-between;
+  gap: 24px 32px;
+  align-items: center;
   padding: 28px 32px;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -23,6 +22,8 @@
 }
 
 .clock-hero-info {
+  /* Room for the time on one line, else it goes under the button */
+  flex: 1 1 300px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -60,32 +61,35 @@
   color: var(--color-neutral-600);
 }
 
+/* Fixed width: the time does not move when the loading text gives way to the button */
 .clock-hero-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1;
-  min-width: min(240px, 100%);
-  max-width: 340px;
+  flex: none;
+  width: 280px;
 }
 
+/* Icon above the label */
 .clock-button {
-  min-height: 52px;
-  font-size: 16px;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 134px;
+  font-size: 18px;
 }
 /* The accent reaches only 4.43:1 on accent-900, under the glow of the on-duty hero */
 .is-on-duty .clock-button {
   color: var(--color-accent-400);
 }
 
-/* Empty live regions take no room */
+/* On their own row: a long message would stretch the button column */
 .clock-messages {
+  flex-basis: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+/* Empty live regions take no room: out of the flow, they add no row nor gap to the hero.
+   Not display: none, which would remove them from the accessibility tree */
 .clock-messages:not(:has(.alert)) {
-  margin-top: -12px;
+  position: absolute;
 }
 
 .day-events {
@@ -121,7 +125,8 @@
   .clock-time {
     font-size: 56px;
   }
+  /* The button stays first, on top of the time: main action, and same order as in the DOM */
   .clock-hero-actions {
-    max-width: none;
+    width: 100%;
   }
 }

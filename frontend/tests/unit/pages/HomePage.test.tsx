@@ -90,6 +90,14 @@ describe('HomePage: clock state', () => {
     await expectNoA11yViolations(document.body);
   });
 
+  it('puts the button before the time in the DOM, the order shown on screen', async () => {
+    renderHome();
+
+    const button = await clockButton('Pointer mon arrivée');
+    const time = screen.getByText(/^\d{2}:\d{2}$/, { selector: 'time' });
+    expect(button.compareDocumentPosition(time)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('shows the running session and offers to clock out', async () => {
     current = session({});
     today = [current];
@@ -155,7 +163,7 @@ describe('HomePage: clocking', () => {
     await userEvent.click(await clockButton('Pointer mon arrivée'));
 
     expect(await screen.findByText('Arrivée enregistrée à 09:02')).toBeInTheDocument();
-    expect(await clockButton('Pointer mon départ')).toBeInTheDocument();
+    expect(await clockButton('Pointer mon départ')).toHaveFocus();
     expect(calls('POST', '/clocks')).toHaveLength(1);
   });
 
@@ -173,7 +181,7 @@ describe('HomePage: clocking', () => {
     await userEvent.click(await clockButton('Pointer mon départ'));
 
     expect(await screen.findByText('Départ enregistré à 17:30')).toBeInTheDocument();
-    expect(await clockButton('Pointer mon arrivée')).toBeInTheDocument();
+    expect(await clockButton('Pointer mon arrivée')).toHaveFocus();
   });
 
   it('sends a single request when the button is clicked twice', async () => {
@@ -214,6 +222,8 @@ describe('HomePage: clocking', () => {
 
     await userEvent.click(await clockButton('Pointer mon arrivée'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Pointage impossible pour le moment'));
+    expect(screen.getByRole('button', { name: 'Pointer mon arrivée' })).toHaveFocus();
+    await expectNoA11yViolations(document.body);
 
     toggleResponse = () => json(201, session({ clockIn: at(9, 2) }));
     await userEvent.click(screen.getByRole('button', { name: 'Pointer mon arrivée' }));
