@@ -76,3 +76,48 @@ export function frontendUrl(): string {
   }
   return value.replace(/\/+$/, '');
 }
+
+export type MailConfig = {
+  host: string;
+  port: number;
+  secure: boolean;
+  requireTLS: boolean;
+  auth?: { user: string; pass: string };
+  from: string;
+};
+
+// SMTP server for the setup and reset links. Error messages never include a value: one of them is a password
+export function mailConfig(): MailConfig {
+  const host = process.env.SMTP_HOST;
+  if (!host) throw new Error('SMTP_HOST must be set (dev: Mailpit, see .env.example)');
+
+  const rawPort = process.env.SMTP_PORT || '587';
+  const port = /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('SMTP_PORT must be an integer from 1 to 65535');
+  }
+
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASSWORD;
+  if (Boolean(user) !== Boolean(pass)) {
+    throw new Error('SMTP_USER and SMTP_PASSWORD must be set together');
+  }
+
+  // Bare address or "Name <address>"
+  const from = process.env.MAIL_FROM;
+  if (!from || !/^(?:[^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/.test(from)) {
+    throw new Error('MAIL_FROM must be an email address, e.g. Time Manager <no-reply@example.com>');
+  }
+
+  // 465 is TLS from the first byte; other ports upgrade with STARTTLS, mandatory
+  // as soon as there is a password to protect (Mailpit has neither)
+  const secure = port === 465;
+  return {
+    host,
+    port,
+    secure,
+    requireTLS: !secure && Boolean(user),
+    ...(user && pass ? { auth: { user, pass } } : {}),
+    from,
+  };
+}

@@ -22,6 +22,12 @@ services:
     env_file: ./backend/.env
     environment:
       DATABASE_URL: postgresql://tm:tm@db:5432/timemanager
+      # Overrides .env: the dev stack never sends a real email
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      MAIL_FROM: Time Manager <no-reply@timemanager.localhost>
     ports:
       - "3000:3000"
     volumes:
@@ -30,6 +36,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # Catches every email of the dev stack: inbox on http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "1025:1025"
+      - "8025:8025"
 
   frontend:
     build:

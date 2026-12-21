@@ -1,8 +1,9 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   anomalyThresholdHours,
   appTimezone,
   frontendUrl,
+  mailConfig,
   lateToleranceMinutes,
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
@@ -158,5 +159,67 @@ describe('frontendUrl', () => {
   ])('throws when the variable is %s', (_label, value) => {
     vi.stubEnv('FRONTEND_URL', value);
     expect(() => frontendUrl()).toThrow('FRONTEND_URL');
+  });
+});
+
+describe('mailConfig', () => {
+  const FROM = 'Time Manager <no-reply@front.test>';
+
+  beforeEach(() => {
+    vi.stubEnv('SMTP_HOST', 'smtp.test');
+    vi.stubEnv('SMTP_PORT', '587');
+    vi.stubEnv('SMTP_USER', 'user');
+    vi.stubEnv('SMTP_PASSWORD', 'p@ss');
+    vi.stubEnv('MAIL_FROM', FROM);
+  });
+
+  it('forces STARTTLS when there are credentials', () => {
+    expect(mailConfig()).toEqual({
+      host: 'smtp.test', port: 587, secure: false, requireTLS: true,
+      auth: { user: 'user', pass: 'p@ss' }, from: FROM,
+    });
+  });
+
+  it('uses TLS from the start on port 465', () => {
+    vi.stubEnv('SMTP_PORT', '465');
+    expect(mailConfig()).toMatchObject({ port: 465, secure: true, requireTLS: false });
+  });
+
+  it('accepts a server without credentials nor TLS (Mailpit)', () => {
+    vi.stubEnv('SMTP_PORT', '1025');
+    vi.stubEnv('SMTP_USER', '');
+    vi.stubEnv('SMTP_PASSWORD', '');
+    expect(mailConfig()).toEqual({
+      host: 'smtp.test', port: 1025, secure: false, requireTLS: false, from: FROM,
+    });
+  });
+
+  it('defaults to port 587', () => {
+    vi.stubEnv('SMTP_PORT', '');
+    expect(mailConfig().port).toBe(587);
+  });
+
+  it('accepts a bare address in MAIL_FROM', () => {
+    vi.stubEnv('MAIL_FROM', 'no-reply@front.test');
+    expect(mailConfig().from).toBe('no-reply@front.test');
+  });
+
+  it.each([
+    ['SMTP_HOST', undefined],
+    ['SMTP_HOST', ''],
+    ['SMTP_PORT', 'abc'],
+    ['SMTP_PORT', '0'],
+    ['SMTP_PORT', '65536'],
+    ['MAIL_FROM', undefined],
+    ['MAIL_FROM', 'Time Manager'],
+    ['MAIL_FROM', 'a@front.test\r\nBcc: b@front.test'],
+  ])('throws when %s is %j', (name, value) => {
+    vi.stubEnv(name, value);
+    expect(() => mailConfig()).toThrow(name);
+  });
+
+  it.each(['SMTP_USER', 'SMTP_PASSWORD'])('throws without %s, and does not print the other one', name => {
+    vi.stubEnv(name, '');
+    expect(() => mailConfig()).toThrow(/^SMTP_USER and SMTP_PASSWORD must be set together$/);
   });
 });
