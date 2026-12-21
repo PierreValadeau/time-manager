@@ -7,6 +7,7 @@ import { microsoftErrorMessage } from '../auth/microsoft-errors';
 import AuthLayout from '../components/AuthLayout';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
 import { ApiError } from '../lib/api';
+import { APP_NAME } from '../lib/page-title';
 import { emailError } from '../lib/validation';
 import '../auth/guards.css';
 
@@ -144,9 +145,10 @@ function LoginPage() {
 
   if (auth.status === 'loading') {
     return (
-      <div className="auth-screen" role="status">
-        Chargement de votre session…
-      </div>
+      <main className="auth-screen">
+        <h1 className="visually-hidden">{APP_NAME}</h1>
+        <p role="status">Chargement de votre session…</p>
+      </main>
     );
   }
 

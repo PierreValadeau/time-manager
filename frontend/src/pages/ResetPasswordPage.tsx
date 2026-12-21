@@ -5,6 +5,7 @@ import { LOGIN_PATH } from '../auth/guards';
 import AuthLayout from '../components/AuthLayout';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
+import { APP_NAME } from '../lib/page-title';
 import { INVALID_PASSWORD_MESSAGE, newPasswordError } from '../lib/validation';
 import { FORGOT_PASSWORD_PATH } from './LoginPage';
 
@@ -12,6 +13,8 @@ type FieldErrors = { password?: string; confirmation?: string };
 
 // What the page shows: the form, a link that no longer works, or the confirmation
 type View = 'form' | 'expired' | 'saved';
+
+const EXPIRED_TITLE = 'Lien invalide ou expiré';
 
 function resetErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 429) {
@@ -59,6 +62,11 @@ function ResetPasswordPage() {
     if (token && view !== 'form') titleRef.current?.focus();
   }, [token, view]);
 
+  // The tab follows the heading: runs after AuthLayout has set the route title (WCAG 2.4.2)
+  useEffect(() => {
+    if (view === 'expired') document.title = `${EXPIRED_TITLE} · ${APP_NAME}`;
+  }, [view]);
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
@@ -101,7 +109,7 @@ function ResetPasswordPage() {
 
   return (
     <AuthLayout
-      title={view === 'expired' ? 'Lien invalide ou expiré' : undefined}
+      title={view === 'expired' ? EXPIRED_TITLE : undefined}
       intro={view === 'form' ? 'Choisissez le mot de passe de votre compte Trinity Market.' : undefined}
       titleRef={titleRef}
     >

@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { Alert, Button } from '../components/ui';
 import { hasRole, useAuth, useCurrentUser, type Role } from './auth-context';
+import { APP_NAME } from '../lib/page-title';
 import './guards.css';
 
 export const LOGIN_PATH = '/connexion';
@@ -15,15 +16,17 @@ export function RequireAuth() {
 
   if (auth.status === 'loading') {
     return (
-      <div className="auth-screen" role="status">
-        Chargement de votre session…
-      </div>
+      <main className="auth-screen">
+        <h1 className="visually-hidden">{APP_NAME}</h1>
+        <p role="status">Chargement de votre session…</p>
+      </main>
     );
   }
 
   if (auth.status === 'error') {
     return (
-      <div className="auth-screen">
+      <main className="auth-screen">
+        <h1 className="visually-hidden">{APP_NAME}</h1>
         <Alert tone="error">
           {auth.reason === 'network'
             ? 'Impossible de joindre le serveur. Vérifiez votre connexion puis réessayez.'
@@ -32,7 +35,7 @@ export function RequireAuth() {
         <Button variant="secondary" onClick={auth.retry}>
           Réessayer
         </Button>
-      </div>
+      </main>
     );
   }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider, type InitialEntry } from 'react-router';
@@ -75,6 +75,15 @@ describe('LoginPage: content', () => {
     expect(screen.getByRole('link', { name: 'Mot de passe oublié ?' })).toHaveAttribute('href', FORGOT_PASSWORD_PATH);
     expect(emailInput()).toHaveAttribute('autocomplete', 'username');
     expect(passwordInput()).toHaveAttribute('autocomplete', 'current-password');
+    await expectNoA11yViolations(document.body);
+  });
+
+  it('has a main landmark and a heading while the session is checked', async () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    renderLogin();
+
+    expect(screen.getByRole('status')).toHaveTextContent('Chargement de votre session…');
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 1 })).toBeInTheDocument();
     await expectNoA11yViolations(document.body);
   });
 

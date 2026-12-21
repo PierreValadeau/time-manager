@@ -117,6 +117,7 @@ describe('ResetPasswordPage: link', () => {
     renderPage(entry);
 
     await expectExpiredLink();
+    expect(document.title).toBe('Lien invalide ou expiré · Trinity Time');
     expect(resetCalls()).toHaveLength(0);
   });
 
