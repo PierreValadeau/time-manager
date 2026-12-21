@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Role, User } from '../auth/auth-context';
 import { api, ApiError } from './api';
 import type { Paginated } from './clocks';
-import { TEAMS_KEY, type Person, type TeamListItem } from './team';
+import { fetchAllPages, TEAMS_KEY, type Person, type TeamListItem } from './team';
 
 // GET /teams/:id
 export type Team = {
@@ -21,7 +21,6 @@ export type UserListItem = Person & { role: Role };
 
 export const TEAMS_PAGE_SIZE = 20;
 export const USER_SEARCH_LIMIT = 10;
-const MAX_LIMIT = 100;
 
 const teamKey = (id: string) => [...TEAMS_KEY, id, 'detail'] as const;
 
@@ -54,8 +53,7 @@ export function useTeam(id: string) {
 export function useManagers() {
   return useQuery({
     queryKey: ['users', 'managers'],
-    queryFn: () => api.get<Paginated<UserListItem>>(`/users?role=manager&limit=${MAX_LIMIT}`),
-    select: page => page.data,
+    queryFn: () => fetchAllPages<UserListItem>('/users?role=manager&'),
   });
 }
 
@@ -90,6 +88,11 @@ export function useDeleteTeam(id: string, onDeleted: () => void) {
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: TEAMS_KEY, type: 'inactive' });
       void queryClient.invalidateQueries({ queryKey: TEAMS_KEY, refetchType: 'none' });
+      // Refreshes the page the user may have moved to, but never the deleted team
+      void queryClient.invalidateQueries({
+        queryKey: TEAMS_KEY,
+        predicate: ({ queryKey }) => queryKey[1] !== id,
+      });
       onDeleted();
     },
   });

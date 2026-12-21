@@ -69,7 +69,12 @@ function TeamsPage() {
           columns={columnsFor(user)}
           rows={teams.data.data}
           getRowKey={team => team.id}
-          emptyMessage={emptyMessage(user, search, teams.data.meta.total)}
+          emptyMessage={
+            // The rows still belong to the previous search or page
+            teams.isPlaceholderData
+              ? 'Chargement des équipes…'
+              : emptyMessage(user, search, teams.data.meta.total)
+          }
         />
         <Pagination
           label="Pages de la liste des équipes"

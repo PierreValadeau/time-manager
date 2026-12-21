@@ -4,6 +4,7 @@ import { useCurrentUser } from '../auth/auth-context';
 import { ApiError } from '../lib/api';
 import { fullName, type Person } from '../lib/team';
 import { errorMessage, useManagers, useSaveTeam, type Team } from '../lib/team-management';
+import { useServerValue } from '../lib/useServerValue';
 import { Alert, Button, Field, RequiredFieldsNote, SelectField, TextField, useToast } from './ui';
 
 const MAX_NAME_LENGTH = 100;
@@ -33,18 +34,17 @@ export default function TeamForm({ team }: { team?: Team }) {
   // The API requires the admin to name a manager
   const currentManager: Person | undefined =
     team?.manager ?? (user.role === 'manager' ? user : undefined);
-  const [name, setName] = useState(team?.name ?? '');
-  const [description, setDescription] = useState(team?.description ?? '');
-  const [managerId, setManagerId] = useState(currentManager?.id ?? '');
+  const [name, setName] = useServerValue(team?.name ?? '');
+  const [description, setDescription] = useServerValue(team?.description ?? '');
+  const [managerId, setManagerId] = useServerValue(currentManager?.id ?? '');
   const [errors, setErrors] = useState<FormErrors>({});
   const nameRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const managerRef = useRef<HTMLSelectElement>(null);
 
-  const save = useSaveTeam(team?.id, saved => {
-    showToast(team ? `Équipe ${saved.name} modifiée` : `Équipe ${saved.name} créée`);
-    navigate(`/equipes/${saved.id}`, { replace: true });
-  });
+  const save = useSaveTeam(team?.id, saved =>
+    showToast(team ? `Équipe ${saved.name} modifiée` : `Équipe ${saved.name} créée`)
+  );
 
   // Shows the errors and moves the focus to the first one; false when there are none
   const reportErrors = (next: FormErrors) => {
@@ -66,7 +66,11 @@ export default function TeamForm({ team }: { team?: Team }) {
     if (invalid) return;
     save.mutate(
       { name: name.trim(), description: description.trim() || null, managerId },
-      { onError: error => reportErrors(serverErrors(error)) }
+      {
+        // Not called once the user has left the page
+        onSuccess: saved => navigate(`/equipes/${saved.id}`, { replace: true }),
+        onError: error => reportErrors(serverErrors(error)),
+      }
     );
   };
 

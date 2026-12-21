@@ -51,9 +51,10 @@ export const TEAMS_KEY = ['teams'] as const;
 
 const MAX_LIMIT = 100;
 
-async function fetchAllTeams(): Promise<TeamListItem[]> {
+// Every page of a list; path ends with "?" or "&"
+export async function fetchAllPages<T>(path: string): Promise<T[]> {
   const fetchPage = (page: number) =>
-    api.get<Paginated<TeamListItem>>(`/teams?page=${page}&limit=${MAX_LIMIT}`);
+    api.get<Paginated<T>>(`${path}page=${page}&limit=${MAX_LIMIT}`);
   const first = await fetchPage(1);
   const pageCount = Math.ceil(first.meta.total / MAX_LIMIT);
   const others = await Promise.all(
@@ -66,7 +67,7 @@ async function fetchAllTeams(): Promise<TeamListItem[]> {
 export function useManagedTeams(user: User) {
   return useQuery({
     queryKey: [...TEAMS_KEY, 'list'],
-    queryFn: fetchAllTeams,
+    queryFn: () => fetchAllPages<TeamListItem>('/teams?'),
     select: teams =>
       user.role === 'admin' ? teams : teams.filter(team => team.manager.id === user.id),
   });

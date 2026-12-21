@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ROLE_LABELS, useCurrentUser } from '../auth/auth-context';
 import SearchForm from '../components/SearchForm';
@@ -15,17 +15,23 @@ import {
 } from '../lib/team-management';
 import './teams.css';
 
-function DeleteConfirmation({ team, onCancel }: { team: Team; onCancel: () => void }) {
+function DeleteConfirmation({
+  team,
+  ref,
+  onCancel,
+}: {
+  team: Team;
+  ref: RefObject<HTMLDivElement | null>;
+  onCancel: () => void;
+}) {
   const titleId = useId();
-  const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const showToast = useToast();
-  const remove = useDeleteTeam(team.id, () => {
-    showToast(`Équipe ${team.name} supprimée`);
-    navigate('/equipes', { replace: true });
-  });
+  const remove = useDeleteTeam(team.id, () => showToast(`Équipe ${team.name} supprimée`));
+  // Not called once the user has left the page
+  const backToList = () => navigate('/equipes', { replace: true });
 
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => ref.current?.focus(), [ref]);
 
   return (
     <div ref={ref} role="group" aria-labelledby={titleId} tabIndex={-1} className="team-confirm">
@@ -37,7 +43,7 @@ function DeleteConfirmation({ team, onCancel }: { team: Team; onCancel: () => vo
         {remove.isError && errorMessage(remove.error, 'La suppression a échoué. Réessayez.')}
       </Alert>
       <div className="team-actions">
-        <Button loading={remove.isPending} onClick={() => remove.mutate()}>
+        <Button loading={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: backToList })}>
           Confirmer la suppression
         </Button>
         {/* Cancelling would not stop a deletion already sent */}
@@ -54,6 +60,7 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
   const user = useCurrentUser();
   const [confirming, setConfirming] = useState(false);
   const deleteRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="card" aria-labelledby={titleId}>
@@ -74,7 +81,7 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
             ref={deleteRef}
             variant="secondary"
             aria-expanded={confirming}
-            onClick={() => setConfirming(true)}
+            onClick={() => (confirming ? confirmRef.current?.focus() : setConfirming(true))}
           >
             Supprimer
           </Button>
@@ -83,6 +90,7 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
       {canManage && confirming && (
         <DeleteConfirmation
           team={team}
+          ref={confirmRef}
           onCancel={() => {
             setConfirming(false);
             deleteRef.current?.focus();

@@ -177,6 +177,25 @@ describe('Team list', () => {
     await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue(''));
   });
 
+  it('does not claim that a search still running found nothing', async () => {
+    const all = teams;
+    teams = [];
+    renderApp('/equipes?recherche=xyz');
+    expect(await screen.findByText('Aucune équipe ne correspond à « xyz ».')).toBeInTheDocument();
+
+    let respond!: () => void;
+    overrides['GET /teams'] = () =>
+      new Promise(resolve => {
+        respond = () => resolve(json(200, { data: all.map(t => ({ ...t, memberCount: 1 })), meta: { page: 1, limit: 20, total: 2 } }));
+      });
+    await userEvent.clear(screen.getByRole('searchbox'));
+    await userEvent.type(screen.getByRole('searchbox'), 'vent{Enter}');
+    expect(await screen.findByText('Chargement des équipes…')).toBeInTheDocument();
+    expect(screen.queryByText(/ne correspond à/)).not.toBeInTheDocument();
+    respond();
+    expect(await screen.findByRole('link', { name: 'Ventes' })).toBeInTheDocument();
+  });
+
   it('does not claim there are no teams on a page past the end', async () => {
     teams = [];
     total = 2;
@@ -321,6 +340,34 @@ describe('Team deletion', () => {
     expect(await screen.findByText('Équipe Logistique supprimée')).toBeInTheDocument();
   });
 
+  it('brings the focus back to the open confirmation', async () => {
+    renderApp('/equipes/team-a');
+    await click('button', 'Supprimer');
+    await click('button', 'Supprimer');
+    expect(screen.getByRole('group', { name: /Supprimer définitivement/ })).toHaveFocus();
+  });
+
+  it('does not pull back a user who left before the answer, and refreshes their list', async () => {
+    let respond!: () => void;
+    overrides['DELETE /teams/team-a'] = () =>
+      new Promise(resolve => {
+        respond = () => {
+          teams = teams.filter(t => t.id !== 'team-a');
+          resolve(noContent());
+        };
+      });
+    const { router } = renderApp('/equipes/team-a');
+    await click('button', 'Supprimer');
+    await click('button', 'Confirmer la suppression');
+    await act(() => router.navigate('/equipes?recherche=o'));
+    expect(await screen.findByRole('link', { name: 'Logistique' })).toBeInTheDocument();
+
+    respond();
+    expect(await screen.findByText('Équipe Logistique supprimée')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Logistique' })).not.toBeInTheDocument());
+    expect(router.state.location.search).toBe('?recherche=o');
+  });
+
   it('stays on the page when the deletion fails', async () => {
     overrides['DELETE /teams/team-a'] = () => apiError(500, 'INTERNAL_ERROR', 'x');
     renderApp('/equipes/team-a');
@@ -423,6 +470,55 @@ describe('Team form', () => {
     overrides['GET /teams/team-a'] = () => apiError(404, 'NOT_FOUND', 'x');
     await refresh();
     expect(await screen.findByText('Cette équipe n’existe pas ou a été supprimée.')).toBeInTheDocument();
+  });
+
+  it('keeps unsaved edits when a background refresh is rate limited', async () => {
+    renderApp('/equipes/team-a/modifier');
+    await userEvent.type(await nameField(), ' Nord');
+    overrides['GET /teams/team-a'] = () => apiError(429, 'RATE_LIMITED', 'x');
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['teams'] });
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(queryClient.getQueryState(['teams', 'team-a', 'detail'])?.status).toBe('error');
+    expect(await nameField()).toHaveValue('Logistique Nord');
+  });
+
+  it('refreshes the untouched fields only, so an edit made elsewhere is not overwritten', async () => {
+    renderApp('/equipes/team-a/modifier');
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Description' }), ' 2');
+    teams[0] = { ...teams[0], name: 'Logistique Sud', description: 'Autre' };
+    await act(() => queryClient.invalidateQueries({ queryKey: ['teams'] }));
+    await waitFor(async () => expect(await nameField()).toHaveValue('Logistique Sud'));
+
+    await click('button', 'Enregistrer');
+    await waitFor(() => expect(calls('PUT', '/teams')).toHaveLength(1));
+    expect(calls('PUT', '/teams')[0].body).toMatchObject({ name: 'Logistique Sud', description: 'Quai nord 2' });
+  });
+
+  it('does not open the created team when the user left before the answer', async () => {
+    let respond!: (res: Response) => void;
+    overrides['POST /teams'] = () => new Promise(resolve => (respond = resolve));
+    const { router } = renderApp('/equipes/nouvelle');
+    await userEvent.type(await nameField(), 'Accueil');
+    await click('button', 'Créer l’équipe');
+    await click('link', 'Annuler');
+
+    respond(json(201, { id: 'team-new', name: 'Accueil', description: null, manager: ME, members: [] }));
+    expect(await screen.findByText('Équipe Accueil créée')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/equipes');
+  });
+
+  it('offers the managers beyond the first 100', async () => {
+    const managers = Array.from({ length: 101 }, (_, i) => ({ ...person(`m${i}`, `Manager${i}`), role: 'manager' as const }));
+    const original = fetchMock.getMockImplementation() as (url: string, init: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (!url.includes('/users?')) return original(url, init);
+      const page = Number(new URLSearchParams(url.split('?')[1]).get('page'));
+      return json(200, { data: managers.slice((page - 1) * 100, page * 100), meta: { page, limit: 100, total: 101 } });
+    });
+    renderApp('/equipes/nouvelle');
+    expect(await screen.findByRole('option', { name: 'Manager100 Durand' })).toBeInTheDocument();
   });
 
   it('sends another manager back to the read-only page, and refuses an employee', async () => {
