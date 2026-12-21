@@ -57,6 +57,12 @@ afterAll(() => {
   server.close();
 });
 
+// Applies the page query of the status filter (id in ...) to the mocked rows
+const mockRows = (rows: { id: string }[]) =>
+  findManyMock.mockImplementation(({ where }) =>
+    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
+  );
+
 beforeEach(async () => {
   vi.clearAllMocks();
   await Promise.all([NADIA, OTHER_MANAGER, ADMIN, CAMILLE].map(id => userLimiter.resetKey(`user:${id}`)));
@@ -137,7 +143,7 @@ describe('GET /teams/:id/clocks: access', () => {
 
 describe('GET /teams/:id/clocks', () => {
   it('lists the anomalies of every member with their name, most recent first', async () => {
-    findManyMock.mockResolvedValue([
+    mockRows([
       // Still open after 3 days: anomaly
       dbClock('c3', BRUNO, '2026-11-01T07:00:00Z', null),
       // 8 h: closed, filtered out
@@ -165,11 +171,12 @@ describe('GET /teams/:id/clocks', () => {
         user: { id: CAMILLE, firstName: 'Camille', lastName: 'Durand' },
       }),
     ]);
-    // One query for the whole team
-    expect(findManyMock).toHaveBeenCalledTimes(1);
-    expect(findManyMock.mock.lastCall![0].where).toEqual({
+    // One query for the whole team, one for the sessions of the page
+    expect(findManyMock).toHaveBeenCalledTimes(2);
+    expect(findManyMock.mock.calls[0][0].where).toEqual({
       userId: { in: [CAMILLE, BRUNO] },
       clockIn: { gte: new Date('2026-09-30T22:00:00Z'), lt: new Date('2026-11-04T23:00:00Z') },
+      correctedById: null,
     });
   });
 

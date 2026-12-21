@@ -35,6 +35,7 @@ import {
   useTeamAnomalies,
   useTeamReport,
   useTeamSummary,
+  type Correction,
   type TeamSession,
   type TeamSummary,
 } from '../lib/team';
@@ -49,8 +50,10 @@ const EMPTY = '-';
 const MAX_REASON_LENGTH = 500;
 const MAX_BANNER_LINKS = 5;
 
-const NOTHING_DAILY = 'Aucun jour travaillé et terminé sur la période.';
-const NOTHING_WEEKLY = 'Aucune semaine complète et terminée sur la période.';
+const NOTHING_DAILY = 
+  'Aucun jour travaillé, terminé et sans session à corriger sur la période.';
+const NOTHING_WEEKLY = 
+  'Aucune semaine complète, terminée et sans session à corriger sur la période.';
 
 const minutesOrEmpty = (minutes: number | null) =>
   minutes === null ? EMPTY : formatDuration(minutes);
@@ -212,7 +215,7 @@ function AnomalyBanner({
       <Alert tone="info" icon={WarningCircleIcon}>
         {total > 0 &&
           `${plural(total, 'session', 'sessions')} à corriger sur les ${ANOMALY_LOOKBACK_DAYS} derniers jours : ` +
-            'elles ne comptent pas dans les indicateurs.'}
+            'elles ne comptent ni dans les moyennes ni dans les heures supplémentaires.'}
       </Alert>
       {sessions.length > 0 && (
         <ul id={listId} className="team-banner-links">
@@ -249,16 +252,19 @@ function correctionError(error: unknown): string {
 }
 
 type CorrectionState = ReturnType<typeof useCorrectSession>;
+type SubmitCorrection = (session: TeamSession, correction: Correction) => void;
 
 function CorrectionForm({
   session,
   id,
   correct,
+  onSubmit,
   onCancel,
 }: {
   session: TeamSession;
   id: string;
   correct: CorrectionState;
+  onSubmit: SubmitCorrection;
   onCancel: () => void;
 }) {
   const [clockIn, setClockIn] = useState(toLocalInput(session.clockIn));
@@ -285,7 +291,7 @@ function CorrectionForm({
     if (!reason.trim()) next.reason = 'Indiquez le motif de la correction.';
     setErrors(next);
     if (!times || next.clockOut || next.reason) return;
-    correct.mutate({ session, correction: { ...times, reason } });
+    onSubmit(session, { ...times, reason });
   };
 
   return (
@@ -341,11 +347,13 @@ function SessionItem({
   open,
   setOpenId,
   correct,
+  onSubmit,
 }: {
   session: TeamSession;
   open: boolean;
   setOpenId: (id: string | null) => void;
   correct: CorrectionState;
+  onSubmit: SubmitCorrection;
 }) {
   const formId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -369,6 +377,7 @@ function SessionItem({
           session={session}
           id={formId}
           correct={correct}
+          onSubmit={onSubmit}
           onCancel={() => {
             setOpenId(null);
             toggleRef.current?.focus();
@@ -386,6 +395,7 @@ function SessionsToCorrect({
   openId,
   setOpenId,
   correct,
+  onSubmit,
   headingRef,
 }: {
   page: Paginated<TeamSession> | undefined;
@@ -394,6 +404,7 @@ function SessionsToCorrect({
   openId: string | null;
   setOpenId: (id: string | null) => void;
   correct: CorrectionState;
+  onSubmit: SubmitCorrection;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const titleId = useId();
@@ -429,6 +440,7 @@ function SessionsToCorrect({
               open={openId === session.id}
               setOpenId={setOpenId}
               correct={correct}
+              onSubmit={onSubmit}
             />
           ))}
         </ul>
@@ -460,26 +472,34 @@ function TeamDashboard({
   teamId,
   preset,
   today,
+  correct,
 }: {
   teamId: string;
   preset: PeriodPreset;
   today: string;
+  correct: CorrectionState;
 }) {
-  const showToast = useToast();
   const [openId, setOpenId] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const range = rangeFor(preset, parseDay(today));
   const lookback = lastDays(parseDay(today), ANOMALY_LOOKBACK_DAYS);
   const anomalies = useTeamAnomalies(teamId, lookback.from, lookback.to);
-  // Held here: a form can close or leave the list before the answer
-  const correct = useCorrectSession(session => {
-    showToast(`Session de ${fullName(session.user)} corrigée`);
-    // Another form may have been opened meanwhile: leave it and its focus alone
-    if (openId !== null && openId !== session.id) return;
-    setOpenId(null);
-    // The session leaves the list: keep the focus on something that stays
-    headingRef.current?.focus();
-  });
+
+  const submitCorrection: SubmitCorrection = (session, correction) =>
+    correct.mutate(
+      { session, correction },
+      {
+        onSuccess: () => {
+          // The session leaves the list: rescues its focus, but never takes it from elsewhere
+          const item = document.getElementById(`session-${session.id}`);
+          const focused = document.activeElement;
+          // Safari does not focus a clicked button: the focus is then on the body
+          const inForm = focused === document.body && item?.querySelector('form');
+          if (item?.contains(focused) || inForm) headingRef.current?.focus();
+          setOpenId(current => (current === session.id ? null : current));
+        },
+      }
+    );
 
   const openSession = (id: string | null) => {
     if (id !== openId && !correct.isPending) correct.reset();
@@ -497,6 +517,7 @@ function TeamDashboard({
         openId={openId}
         setOpenId={openSession}
         correct={correct}
+        onSubmit={submitCorrection}
         headingRef={headingRef}
       />
     </>
@@ -509,6 +530,11 @@ function TeamDashboardPage() {
   const today = appDay(useNow(60_000));
   const [searchParams, setSearchParams] = useSearchParams();
   const teams = useManagedTeams(user);
+  const showToast = useToast();
+  // Held here: the form, or its whole team, can be gone before the answer
+  const correct = useCorrectSession(session =>
+    showToast(`Session de ${fullName(session.user)} corrigée`)
+  );
 
   const periodParam = searchParams.get(PERIOD_PARAM);
   const preset = isPeriodPreset(periodParam) ? periodParam : DEFAULT_TEAM_PERIOD;
@@ -551,12 +577,22 @@ function TeamDashboardPage() {
           label="Équipe"
           value={team.id}
           options={teams.data.map(t => ({ value: t.id, label: t.name }))}
-          onChange={event => update(TEAM_PARAM, event.target.value)}
+          onChange={event => {
+            // An error already read does not follow to the next team
+            if (!correct.isPending) correct.reset();
+            update(TEAM_PARAM, event.target.value);
+          }}
         />
         <PeriodPicker value={preset} onChange={next => update(PERIOD_PARAM, next)} />
       </div>
       {/* key: the open form belongs to one team */}
-      <TeamDashboard key={team.id} teamId={team.id} preset={preset} today={today} />
+      <TeamDashboard
+        key={team.id}
+        teamId={team.id}
+        preset={preset}
+        today={today}
+        correct={correct}
+      />
     </div>
   );
 }

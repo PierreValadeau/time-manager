@@ -55,6 +55,12 @@ afterAll(() => {
   server.close();
 });
 
+// Applies the page query of the status filter (id in ...) to the mocked rows
+const mockRows = (rows: { id: string }[]) =>
+  findManyMock.mockImplementation(({ where }) =>
+    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
+  );
+
 beforeEach(async () => {
   vi.clearAllMocks();
   // The limiter keeps its counters across tests: every test starts with a fresh quota
@@ -237,7 +243,7 @@ describe('GET /users/:id/clocks', () => {
   });
 
   it('filters on the status computed by sessionStatus', async () => {
-    findManyMock.mockResolvedValue([
+    mockRows([
       dbClock('open', '2026-10-07T07:00:00Z'),
       dbClock('closed', '2026-10-06T07:00:00Z', '2026-10-06T15:00:00Z'),
       dbClock('forgotten', '2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'),
@@ -248,9 +254,14 @@ describe('GET /users/:id/clocks', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.map((s: { id: string }) => s.id)).toEqual(['forgotten']);
     expect(res.body.meta).toEqual({ page: 1, limit: 20, total: 1 });
-    // Every matching row is read, then paginated in memory
-    expect(findManyMock).toHaveBeenCalledWith({
-      where: { userId: CAMILLE, clockIn: undefined },
+    // Light rows first, then only the sessions of the page
+    expect(findManyMock).toHaveBeenNthCalledWith(1, {
+      where: { userId: CAMILLE, clockIn: undefined, correctedById: null },
+      select: { id: true, clockIn: true, clockOut: true, correctedById: true },
+      orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
+    });
+    expect(findManyMock).toHaveBeenNthCalledWith(2, {
+      where: { id: { in: ['forgotten'] } },
       orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
     });
     expect(countMock).not.toHaveBeenCalled();
@@ -260,7 +271,7 @@ describe('GET /users/:id/clocks', () => {
     ['open', ['open']],
     ['closed', ['closed']],
   ])('filters on status=%s', async (status, ids) => {
-    findManyMock.mockResolvedValue([
+    mockRows([
       dbClock('open', '2026-10-07T07:00:00Z'),
       dbClock('closed', '2026-10-06T07:00:00Z', '2026-10-06T15:00:00Z'),
       dbClock('forgotten', '2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'),
@@ -275,7 +286,9 @@ describe('GET /users/:id/clocks', () => {
       where: {
         userId: CAMILLE,
         clockIn: { gte: new Date('2026-10-04T22:00:00Z'), lt: new Date('2026-10-11T22:00:00Z') },
+        correctedById: null,
       },
+      select: { id: true, clockIn: true, clockOut: true, correctedById: true },
       orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
     });
   });

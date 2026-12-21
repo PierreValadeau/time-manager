@@ -151,6 +151,13 @@ export type HistoryOptions = {
   timezone: string;
 };
 
+// What the database can already rule out for each status
+const STATUS_PREFILTERS: Record<SessionStatus, Prisma.ClockWhereInput> = {
+  open: { clockOut: null },
+  closed: { clockOut: { not: null } },
+  anomaly: { correctedById: null },
+};
+
 // GET /users/:id/clocks (one user) and GET /teams/:id/clocks (its members): paginated, most recent first
 export async function listSessions(
   userIds: string | string[],
@@ -176,14 +183,20 @@ export async function listSessions(
     return { data: rows.map(toDto), meta: { page, limit, total } };
   }
 
-  // The status depends on `now` and on the session length, which Prisma cannot filter on:
-  // it is computed by sessionStatus
-  const rows = await prisma.clock.findMany({ where, orderBy });
-  const matching = rows.map(toDto).filter(session => session.status === status);
-  return {
-    data: matching.slice(skip, skip + limit),
-    meta: { page, limit, total: matching.length },
-  };
+  // Prisma cannot compare two columns: sessionStatus filters light rows, then only the page is loaded
+  const candidates = await prisma.clock.findMany({
+    where: { ...where, ...STATUS_PREFILTERS[status] },
+    select: { id: true, clockIn: true, clockOut: true, correctedById: true },
+    orderBy,
+  });
+  const ids = candidates
+    .filter(clock => sessionStatus(clock, now, anomalyThresholdHours) === status)
+    .map(clock => clock.id);
+  const pageIds = ids.slice(skip, skip + limit);
+  const rows = pageIds.length
+    ? await prisma.clock.findMany({ where: { id: { in: pageIds } }, orderBy })
+    : [];
+  return { data: rows.map(toDto), meta: { page, limit, total: ids.length } };
 }
 
 export type ClockSummary = HoursSummary & {
