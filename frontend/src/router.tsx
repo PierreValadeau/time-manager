@@ -16,6 +16,9 @@ import TeamDashboardPage from './pages/TeamDashboardPage';
 import TeamEditPage from './pages/TeamEditPage';
 import TeamPage from './pages/TeamPage';
 import TeamsPage from './pages/TeamsPage';
+import UserCreatePage from './pages/UserCreatePage';
+import UserEditPage from './pages/UserEditPage';
+import UsersPage from './pages/UsersPage';
 
 export const router = createBrowserRouter([
   { path: LOGIN_PATH, element: <LoginPage />, handle: { title: 'Connexion' } satisfies RouteHandle },
@@ -50,6 +53,9 @@ export const router = createBrowserRouter([
               { path: 'equipe', element: <TeamDashboardPage />, handle: { title: 'Mon équipe' } satisfies RouteHandle },
               { path: 'equipes/nouvelle', element: <TeamCreatePage />, handle: { title: 'Nouvelle équipe' } satisfies RouteHandle },
               { path: 'equipes/:id/modifier', element: <TeamEditPage />, handle: { title: 'Modifier l’équipe' } satisfies RouteHandle },
+              { path: 'utilisateurs', element: <UsersPage />, handle: { title: 'Utilisateurs' } satisfies RouteHandle },
+              { path: 'utilisateurs/nouveau', element: <UserCreatePage />, handle: { title: 'Nouvel utilisateur' } satisfies RouteHandle },
+              { path: 'utilisateurs/:id/modifier', element: <UserEditPage />, handle: { title: 'Modifier l’utilisateur' } satisfies RouteHandle },
             ],
           },
           // Every role: the API limits an employee to their own teams
