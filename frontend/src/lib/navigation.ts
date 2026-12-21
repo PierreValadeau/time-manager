@@ -1,5 +1,5 @@
-import { ClockCounterClockwiseIcon, HouseIcon, type Icon } from '@phosphor-icons/react';
-import { CLOCKING_ROLES, type Role } from '../auth/auth-context';
+import { ClockCounterClockwiseIcon, HouseIcon, UsersThreeIcon, type Icon } from '@phosphor-icons/react';
+import { CLOCKING_ROLES, MANAGER_ROLES, type Role } from '../auth/auth-context';
 
 export type NavItem = {
   to: string;
@@ -15,6 +15,7 @@ export type NavItem = {
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Accueil', short: 'Accueil', icon: HouseIcon },
   { to: '/mes-heures', label: 'Mes heures', short: 'Heures', icon: ClockCounterClockwiseIcon, roles: CLOCKING_ROLES },
+  { to: '/equipe', label: 'Mon équipe', short: 'Équipe', icon: UsersThreeIcon, roles: MANAGER_ROLES },
 ];
 
 // Hides the entries the role cannot open (the routes are guarded by <RequireRole> anyway)

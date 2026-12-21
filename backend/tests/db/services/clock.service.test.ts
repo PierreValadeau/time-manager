@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
-import { correctClock, getClockSummary, toggleClock } from '../../../src/services/clock.service';
+import { sessionStatus, type SessionStatus } from '../../../src/services/hours.service';
+import { correctClock, getClockSummary, listSessions, toggleClock } from '../../../src/services/clock.service';
 
 const THRESHOLD_HOURS = 14;
 let userId: string;
@@ -73,6 +74,77 @@ describe('toggleClock (PostgreSQL)', () => {
     expect(await prisma.clock.findUniqueOrThrow({ where: { id: later.id } })).toMatchObject({
       clockOut: null,
     });
+  });
+});
+
+describe('listSessions (PostgreSQL)', () => {
+  it('finds, counts and paginates the sessions of each status, most recent first', async () => {
+    const add = (clockIn: string, clockOut: string | null, correctedById: string | null = null) =>
+      prisma.clock.create({
+        data: { userId, clockIn: new Date(clockIn), clockOut: clockOut && new Date(clockOut), correctedById },
+      });
+    const long = await add('2026-10-01T07:00:00Z', '2026-10-02T07:00:00Z');
+    const corrected = await add('2026-10-02T08:00:00Z', '2026-10-03T07:00:00Z', userId);
+    const day = await add('2026-10-04T07:00:00Z', '2026-10-04T15:00:00Z');
+    const forgotten = await add('2026-10-05T07:00:00Z', null);
+    const list = async (status: 'open' | 'closed' | 'anomaly', now: string, page = 1, limit = 20) => {
+      const options = { now: new Date(now), anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' };
+      const { data, meta } = await listSessions(userId, { status, page, limit }, options);
+      return [data.map(session => session.id), meta.total];
+    };
+
+    expect(await list('open', '2026-10-05T12:00:00Z')).toEqual([[forgotten.id], 1]);
+    expect(await list('open', '2026-10-07T12:00:00Z')).toEqual([[], 0]);
+    expect(await list('closed', '2026-10-07T12:00:00Z')).toEqual([[day.id, corrected.id], 2]);
+    expect(await list('anomaly', '2026-10-07T12:00:00Z')).toEqual([[forgotten.id, long.id], 2]);
+    expect(await list('anomaly', '2026-10-07T12:00:00Z', 2, 1)).toEqual([[long.id], 2]);
+  });
+});
+
+describe('listSessions status (PostgreSQL)', () => {
+  it('gives every session the same status as sessionStatus, at and around the threshold', async () => {
+    const now = new Date('2026-10-07T12:00:00Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const threshold = THRESHOLD_HOURS * 3_600_000;
+    for (const corrected of [false, true]) {
+      for (const duration of [threshold - 1, threshold, threshold + 1]) {
+        const correctedById = corrected ? userId : null;
+        await prisma.clock.create({
+          data: { userId, clockIn: ago(duration + 86_400_000), clockOut: ago(86_400_000), correctedById },
+        });
+        // One open session per user: each gets its own
+        const { id } = await prisma.user.create({
+          data: { firstName: 'A', lastName: 'B', email: `${corrected}-${duration}@trinity.com` },
+        });
+        await prisma.clock.create({ data: { userId: id, clockIn: ago(duration), correctedById } });
+      }
+    }
+    const clocks = await prisma.clock.findMany();
+    const users = [...new Set(clocks.map(clock => clock.userId))];
+    const options = { now, anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' };
+
+    for (const status of ['open', 'closed', 'anomaly'] satisfies SessionStatus[]) {
+      const expected = clocks.filter(clock => sessionStatus(clock, now, THRESHOLD_HOURS) === status);
+      const { data, meta } = await listSessions(users, { status, page: 1, limit: 100 }, options);
+      expect(data.map(session => session.id).sort()).toEqual(expected.map(clock => clock.id).sort());
+      expect(meta.total).toBe(expected.length);
+      expect(expected.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('applies the local days to the status filter', async () => {
+    // 23:30 on the 4th and 00:30 on the 5th in Paris
+    await prisma.clock.createMany({
+      data: ['2026-10-04T21:30:00Z', '2026-10-04T22:30:00Z'].map(clockIn => ({
+        userId,
+        clockIn: new Date(clockIn),
+        clockOut: new Date(Date.parse(clockIn) + 60_000),
+      })),
+    });
+    const options = { now: new Date('2026-10-07T12:00:00Z'), anomalyThresholdHours: 14, timezone: 'Europe/Paris' };
+    const day = { status: 'closed' as const, from: '2026-10-05', to: '2026-10-05', page: 1, limit: 20 };
+    const { data } = await listSessions(userId, day, options);
+    expect(data.map(session => session.clockIn.toISOString())).toEqual(['2026-10-04T22:30:00.000Z']);
   });
 });
 

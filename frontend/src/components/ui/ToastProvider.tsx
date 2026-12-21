@@ -1,31 +1,36 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCircleIcon } from '@phosphor-icons/react';
-import { ToastContext } from './toast-context';
+import { CheckCircleIcon, WarningCircleIcon } from '@phosphor-icons/react';
+import { ToastContext, type ToastTone } from './toast-context';
 
 // Display duration from the prototype
 export const TOAST_DURATION_MS = 2600;
+// An error takes longer to read, and nothing else shows it
+export const ERROR_TOAST_DURATION_MS = 8000;
 
 function ToastProvider({ children }: { children: ReactNode }) {
-  const [message, setMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const showToast = useCallback((next: string) => {
+  const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
     clearTimeout(timer.current);
-    setMessage(next);
-    timer.current = setTimeout(() => setMessage(null), TOAST_DURATION_MS);
+    setToast({ message, tone });
+    const duration = tone === 'error' ? ERROR_TOAST_DURATION_MS : TOAST_DURATION_MS;
+    timer.current = setTimeout(() => setToast(null), duration);
   }, []);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  const ToneIcon = toast?.tone === 'error' ? WarningCircleIcon : CheckCircleIcon;
 
   return (
     <ToastContext value={showToast}>
       {children}
       {/* Live region always mounted: screen readers only announce what changes inside it */}
       <div className="toast-region" role="status">
-        {message && (
+        {toast && (
           <div className="toast">
-            <CheckCircleIcon size={18} aria-hidden="true" />
-            {message}
+            <ToneIcon size={18} aria-hidden="true" />
+            {toast.message}
           </div>
         )}
       </div>
