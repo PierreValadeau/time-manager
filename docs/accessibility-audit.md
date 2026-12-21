@@ -7,7 +7,7 @@ Audit du 21 décembre 2026, sur `develop` après l'ajout de la page Mon compte (
 - **Aucune erreur axe** de niveau A ou AA, avant comme après les corrections.
 - axe ne voit pas tout : le parcours au clavier a révélé **3 problèmes majeurs**, tous corrigés.
 - **7 constats mineurs** : 5 corrigés, 2 restants.
-- Le test avec un lecteur d'écran reste **à faire** : voir le [scénario NVDA](nvda-test-plan.md).
+- **Test avec le lecteur d'écran NVDA** sur la connexion et le pointage : validé, voir le [scénario](nvda-test-plan.md).
 
 ## Méthode
 
@@ -61,7 +61,7 @@ Après les corrections, 25 points ont été contrôlés au clavier dans Chrome, 
 
 Réserve : le focus sur « Accueil » juste après la connexion n'a pas été observé pendant ce parcours, car la connexion a été faite à la main. Il est couvert par le test automatique.
 
-Ce parcours ne remplace pas le test avec un lecteur d'écran.
+Le test avec un lecteur d'écran a été fait séparément, à la main, avec NVDA.
 
 ## Points restants par ticket
 
@@ -70,7 +70,6 @@ Ce parcours ne remplace pas le test avec un lecteur d'écran.
 | KAN-40, pages utilisateurs | Aucune branche publiée au moment de l'audit : page à auditer |
 | KAN-68, congés | Aucune branche publiée au moment de l'audit : écrans à auditer |
 | KAN-66, modale accessible | Pas encore développée. Les confirmations actuelles, affichées dans la page, gèrent déjà le focus |
-| KAN-46, lecteur d'écran | Scénario NVDA à dérouler sur la connexion et le pointage |
 
 Pour une nouvelle page affichée dans `Layout` ou `AuthLayout`, le focus sur le titre est automatique. Il reste à l'ajouter à la liste `PAGES` de `frontend/e2e/a11y.spec.ts`.
 

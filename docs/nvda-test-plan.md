@@ -1,10 +1,10 @@
 # Scénario de test NVDA : connexion et pointage (KAN-46)
 
-**Statut : à faire.** Aucun résultat n'est encore validé.
+**Statut : validé.** Test fait par Latif le 21 décembre 2026, aucun problème signalé. Le résultat est global : le détail par étape n'a pas été noté.
 
 | Testeur | Date | Version de NVDA | Navigateur |
 |---|---|---|---|
-| | | | |
+| Latif | 21/12/2026 | | |
 
 ## Préparation
 
