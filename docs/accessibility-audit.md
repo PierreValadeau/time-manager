@@ -16,7 +16,7 @@ Audit du 21 décembre 2026, sur `develop` après l'ajout de la page Mon compte (
 3. **Actions réelles**, surtout au clavier : où va le focus après une connexion, un changement de page, une suppression ? Que contiennent les zones annoncées aux lecteurs d'écran ?
 4. **Affichage à 320 px**, puis avec l'espacement de texte élargi du critère 1.4.12.
 
-L'API était simulée. Les tests ont été faits dans Chromium uniquement.
+Pour ces quatre étapes, l'API était simulée et le navigateur était Chromium. Les corrections ont ensuite été vérifiées sur l'application réelle (voir plus bas).
 
 ## Déjà bon avant l'audit
 
@@ -44,6 +44,24 @@ L'API était simulée. Les tests ont été faits dans Chromium uniquement.
 | Lien de mot de passe expiré : le titre de l'onglet ne correspondait pas à la page | Corrigé | 2.4.2 |
 | Messages de confirmation affichés 2,6 s seulement | **À décider** : composant partagé `ToastProvider` | Confort de lecture |
 | Page Bas sans effet au premier chargement, tant que le focus n'est pas dans la page | **Restant** : lié à la structure du layout | Confort au clavier |
+
+## Vérification sur l'application réelle
+
+Après les corrections, 25 points ont été contrôlés au clavier dans Chrome, avec le vrai backend et un compte manager. Le parcours a été piloté par un outil d'automatisation du navigateur.
+
+| Partie | Points | Résultat |
+|---|---|---|
+| Connexion et mot de passe oublié | 7 | OK |
+| Pointage | 5 | OK |
+| Navigation entre les pages | 3 | OK |
+| Mes heures | 1 | OK |
+| Équipes : création, recherche, modification, suppression | 6 | OK |
+| Mon compte | 2 | OK |
+| Déconnexion | 1 | OK |
+
+Réserve : le focus sur « Accueil » juste après la connexion n'a pas été observé pendant ce parcours, car la connexion a été faite à la main. Il est couvert par le test automatique.
+
+Ce parcours ne remplace pas le test avec un lecteur d'écran.
 
 ## Points restants par ticket
 
