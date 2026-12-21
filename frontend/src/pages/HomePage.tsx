@@ -69,7 +69,11 @@ function DayHistory({ day }: { day: string }) {
 
   let content;
   if (isPending) {
-    content = <p className="text-muted">Chargement des pointages…</p>;
+    content = (
+      <p role="status" className="text-muted">
+        Chargement des pointages…
+      </p>
+    );
   } else if (isError) {
     content = <p className="text-muted">Impossible de charger les pointages du jour.</p>;
   } else if (sessions.length === 0) {
@@ -145,7 +149,11 @@ function ClockScreen({ firstName }: { firstName: string }) {
 
   let action;
   if (current.isPending) {
-    action = <p className="text-muted">Chargement de votre pointage…</p>;
+    action = (
+      <p role="status" className="text-muted">
+        Chargement de votre pointage…
+      </p>
+    );
   } else if (current.isError) {
     action = (
       <Button variant="secondary" block onClick={() => current.refetch()}>

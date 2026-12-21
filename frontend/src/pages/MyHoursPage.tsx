@@ -130,7 +130,11 @@ function Progress({ today }: { today: string }) {
   let content;
   // Right after midnight on Monday, the placeholder is last week's summary
   if (isPending || isPlaceholderData) {
-    content = <p className="text-muted">Chargement de votre progression…</p>;
+    content = (
+      <p role="status" className="text-muted">
+        Chargement de votre progression…
+      </p>
+    );
   } else if (isError) {
     content = (
       <div className="my-hours-error">
@@ -188,6 +192,12 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
   if (isPending) message = 'Chargement de vos heures…';
   else if (!isError && data.periods.length === 0) message = 'Aucun pointage sur cette période.';
 
+  // Emptied while a new period loads, so its arrival is announced (WCAG 4.1.3)
+  const shownPeriod =
+    data && !isError && !isPlaceholderData && data.periods.length > 0
+      ? `Heures affichées : ${periodLabel(preset, data, now)}`
+      : '';
+
   let content = null;
   if (isError) {
     content = (
@@ -239,6 +249,9 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
       <div className="my-hours-status" role="status">
         {message && <p className="card text-muted">{message}</p>}
       </div>
+      <p className="visually-hidden" role="status">
+        {shownPeriod}
+      </p>
       {content}
     </>
   );

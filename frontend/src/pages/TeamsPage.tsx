@@ -49,6 +49,14 @@ function TeamsPage() {
       ...(nextPage > 1 && { [PAGE_PARAM]: String(nextPage) }),
     });
 
+  // Emptied while a search runs, so each result is announced (WCAG 4.1.3)
+  let status = '';
+  if (teams.data && !teams.isError && !teams.isPlaceholderData) {
+    const { data, meta } = teams.data;
+    if (data.length === 0) status = 'Aucune équipe trouvée';
+    else status = meta.total > 1 ? `${meta.total} équipes trouvées` : '1 équipe trouvée';
+  }
+
   let results;
   if (teams.isError) {
     results = (
@@ -60,7 +68,11 @@ function TeamsPage() {
       </div>
     );
   } else if (!teams.data) {
-    results = <p className="text-muted">Chargement des équipes…</p>;
+    results = (
+      <p role="status" className="text-muted">
+        Chargement des équipes…
+      </p>
+    );
   } else {
     results = (
       <div className="teams-results" aria-busy={teams.isPlaceholderData}>
@@ -101,6 +113,9 @@ function TeamsPage() {
           </Link>
         )}
       </div>
+      <p role="status" className="visually-hidden">
+        {status}
+      </p>
       <div className="card">{results}</div>
     </div>
   );
