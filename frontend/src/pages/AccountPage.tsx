@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Link } from 'react-router';
 import { useAuth, useCurrentUser } from '../auth/auth-context';
 import { Alert, Button, RequiredFieldsNote, TextField, useToast } from '../components/ui';
@@ -11,6 +19,7 @@ import {
   useUpdateProfile,
 } from '../lib/account';
 import { ApiError } from '../lib/api';
+import { useServerValue } from '../lib/useServerValue';
 import {
   emailError,
   INVALID_EMAIL_MESSAGE,
@@ -21,6 +30,9 @@ import './AccountPage.css';
 import { FORGOT_PASSWORD_PATH } from './LoginPage';
 
 const RATE_LIMITED_MESSAGE = 'Trop de tentatives. Réessayez dans quelques minutes.';
+
+const OTHER_ACCOUNT_MESSAGE =
+  'Un autre compte est maintenant connecté dans ce navigateur. Rechargez la page.';
 
 const hasStatus = (error: unknown, status: number) =>
   error instanceof ApiError && error.status === status;
@@ -50,11 +62,11 @@ function ProfileForm() {
   const user = useCurrentUser();
   const titleId = useId();
   const showToast = useToast();
-  const update = useUpdateProfile();
-  const [firstName, setFirstName] = useState(user.firstName);
-  const [lastName, setLastName] = useState(user.lastName);
-  const [email, setEmail] = useState(user.email);
-  const [phoneNumber, setPhoneNumber] = useState(user.phoneNumber ?? '');
+  const update = useUpdateProfile(user.id);
+  const [firstName, setFirstName] = useServerValue(user.firstName);
+  const [lastName, setLastName] = useServerValue(user.lastName);
+  const [email, setEmail] = useServerValue(user.email);
+  const [phoneNumber, setPhoneNumber] = useServerValue(user.phoneNumber ?? '');
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [formError, setFormError] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
@@ -94,7 +106,11 @@ function ProfileForm() {
         },
         onError: error => {
           if (!reportErrors(serverProfileErrors(error))) {
-            setFormError('L’enregistrement a échoué. Réessayez dans quelques instants.');
+            setFormError(
+              hasStatus(error, 403)
+                ? OTHER_ACCOUNT_MESSAGE
+                : 'L’enregistrement a échoué. Réessayez dans quelques instants.'
+            );
           }
         },
       }
@@ -284,27 +300,37 @@ function PasswordForm() {
   );
 }
 
+function deletionError(error: unknown): string {
+  if (hasStatus(error, 409))
+    return 'Vous gérez encore une équipe : confiez-la d’abord à un autre manager, puis supprimez votre compte.';
+  if (hasStatus(error, 403)) return OTHER_ACCOUNT_MESSAGE;
+  return 'La suppression a échoué. Réessayez dans quelques instants.';
+}
+
 // Inline until the accessible modal exists (KAN-66)
-function DeleteConfirmation({ onCancel }: { onCancel: () => void }) {
+function DeleteConfirmation({
+  ref,
+  onCancel,
+}: {
+  ref: RefObject<HTMLDivElement | null>;
+  onCancel: () => void;
+}) {
   const titleId = useId();
-  const ref = useRef<HTMLDivElement>(null);
+  const user = useCurrentUser();
   const { endSession } = useAuth();
   const showToast = useToast();
-  const remove = useDeleteAccount(() => {
+  const remove = useDeleteAccount(user.id, () => {
     showToast('Votre compte a été supprimé');
     endSession();
   });
 
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => ref.current?.focus(), [ref]);
 
   return (
     <div ref={ref} role="group" aria-labelledby={titleId} tabIndex={-1} className="account-confirm">
       <p id={titleId}>Supprimer définitivement votre compte ? Cette action est irréversible.</p>
       <Alert tone="error">
-        {remove.isError &&
-          (hasStatus(remove.error, 409)
-            ? 'Vous gérez encore une équipe : confiez-la d’abord à un autre manager, puis supprimez votre compte.'
-            : 'La suppression a échoué. Réessayez dans quelques instants.')}
+        {remove.isError && deletionError(remove.error)}
       </Alert>
       <div className="account-actions">
         <Button loading={remove.isPending} onClick={() => remove.mutate()}>
@@ -322,6 +348,7 @@ function DeleteAccount() {
   const titleId = useId();
   const [confirming, setConfirming] = useState(false);
   const deleteRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="card" aria-labelledby={titleId}>
@@ -331,12 +358,18 @@ function DeleteAccount() {
         heures pointées sont conservées de façon anonyme.
       </p>
       <div className="account-actions">
-        <Button ref={deleteRef} variant="secondary" onClick={() => setConfirming(true)}>
+        <Button
+          ref={deleteRef}
+          variant="secondary"
+          aria-expanded={confirming}
+          onClick={() => (confirming ? confirmRef.current?.focus() : setConfirming(true))}
+        >
           Supprimer mon compte
         </Button>
       </div>
       {confirming && (
         <DeleteConfirmation
+          ref={confirmRef}
           onCancel={() => {
             setConfirming(false);
             deleteRef.current?.focus();
@@ -349,9 +382,12 @@ function DeleteAccount() {
 
 function AccountPage() {
   const user = useCurrentUser();
+  const { retry: refreshProfile } = useAuth();
+  // The profile dates from the page load: a manager may have edited it since
+  useEffect(() => refreshProfile(), [refreshProfile]);
 
   return (
-    <div className="account">
+    <div key={user.id} className="account">
       <ProfileForm />
       <PasswordForm />
       {user.role !== 'admin' && <DeleteAccount />}

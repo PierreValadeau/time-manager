@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import {
   AuthContext,
@@ -23,12 +23,22 @@ async function fetchMe(): Promise<User | null> {
   }
 }
 
+// Nothing of the previous user may stay in the cache for the next one
+const removeUserQueries = (queryClient: QueryClient) =>
+  queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== ME_QUERY_KEY[0] });
+
 function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { data, status, error, refetch } = useQuery({
     queryKey: ME_QUERY_KEY,
-    queryFn: fetchMe,
-    // Fetched once per page load; an expired session is caught by the global 401 handler
+    queryFn: async () => {
+      const previous = queryClient.getQueryData<User | null>(ME_QUERY_KEY);
+      const user = await fetchMe();
+      // Another tab signed someone else in
+      if (previous && user && previous.id !== user.id) removeUserQueries(queryClient);
+      return user;
+    },
+    // Fetched once per page load and when the account page opens; an expired session is caught by the global 401 handler
     staleTime: Infinity,
   });
 
@@ -47,8 +57,9 @@ function AuthProvider({ children }: { children: ReactNode }) {
   const endSession = useCallback(() => {
     setSignedOut(true);
     queryClient.setQueryData(ME_QUERY_KEY, null);
-    // Nothing of the previous user may stay in the cache for the next one
-    queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== ME_QUERY_KEY[0] });
+    // A profile refresh still on its way must not sign the user back in
+    void queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
+    removeUserQueries(queryClient);
   }, [queryClient]);
 
   const logout = useCallback(async () => {

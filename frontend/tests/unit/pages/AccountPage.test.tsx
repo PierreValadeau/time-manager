@@ -79,7 +79,7 @@ describe('profile', () => {
     user.click(screen.getByRole('button', { name: 'Enregistrer' }));
 
   it('shows the current values and saves the new ones', async () => {
-    answers['PUT /users/me'] = () => json(200, { ...me, firstName: 'Léna', phoneNumber: '+33699999999' });
+    answers['PUT /users/u1'] = () => json(200, { ...me, firstName: 'Léna', phoneNumber: '+33699999999' });
     const { page, user } = await renderAccount();
     expect(field(/^Nom/)).toHaveValue('Martin');
     expect(field(/^Téléphone/)).toHaveValue('+33612345678');
@@ -90,7 +90,7 @@ describe('profile', () => {
     await save(user);
 
     expect(await screen.findByText('Informations enregistrées')).toBeInTheDocument();
-    expect(calls('PUT', '/users/me')).toEqual([
+    expect(calls('PUT', '/users/u1')).toEqual([
       { firstName: 'Léna', lastName: 'Martin', email: 'lea@trinity.market', phoneNumber: '+33699999999' },
     ]);
     // The layout follows without a reload
@@ -99,12 +99,12 @@ describe('profile', () => {
   });
 
   it('sends null to clear the phone number', async () => {
-    answers['PUT /users/me'] = () => json(200, { ...me, phoneNumber: null });
+    answers['PUT /users/u1'] = () => json(200, { ...me, phoneNumber: null });
     const { user } = await renderAccount();
     await fill(user, /^Téléphone/, '');
     await save(user);
-    await waitFor(() => expect(calls('PUT', '/users/me')).toHaveLength(1));
-    expect(calls('PUT', '/users/me')[0]).toMatchObject({ phoneNumber: null });
+    await waitFor(() => expect(calls('PUT', '/users/u1')).toHaveLength(1));
+    expect(calls('PUT', '/users/u1')[0]).toMatchObject({ phoneNumber: null });
   });
 
   it('refuses invalid values without calling the API and focuses the first one', async () => {
@@ -118,11 +118,11 @@ describe('profile', () => {
     expect(field(/^Prénom/)).toHaveAccessibleDescription('Saisissez votre prénom.');
     expect(field(/^Email/)).toBeInvalid();
     expect(field(/^Téléphone/)).toBeInvalid();
-    expect(calls('PUT', '/users/me')).toEqual([]);
+    expect(calls('PUT', '/users/u1')).toEqual([]);
   });
 
   it('shows a taken email on its field', async () => {
-    answers['PUT /users/me'] = () => apiError(409, 'CONFLICT');
+    answers['PUT /users/u1'] = () => apiError(409, 'CONFLICT');
     const { user } = await renderAccount();
     await save(user);
     await waitFor(() => expect(field(/^Email/)).toHaveFocus());
@@ -130,7 +130,7 @@ describe('profile', () => {
   });
 
   it('shows a field refused by the API', async () => {
-    answers['PUT /users/me'] = () =>
+    answers['PUT /users/u1'] = () =>
       apiError(400, 'VALIDATION_ERROR', [{ field: 'phoneNumber', issue: 'invalid_format' }]);
     const { user } = await renderAccount();
     await save(user);
@@ -140,7 +140,7 @@ describe('profile', () => {
 
   it('does not sign the user back in when the answer comes after a sign-out', async () => {
     let respond!: (response: Response) => void;
-    answers['PUT /users/me'] = () => new Promise<Response>((resolve) => (respond = resolve));
+    answers['PUT /users/u1'] = () => new Promise<Response>((resolve) => (respond = resolve));
     answers['POST /auth/logout'] = noContent;
     const { router, user } = await renderAccount();
     await save(user);
@@ -153,8 +153,63 @@ describe('profile', () => {
     expect(router.state.location.pathname).toBe('/connexion');
   });
 
+  it('refreshes the untouched fields on opening, so an edit made elsewhere is not overwritten', async () => {
+    answers['PUT /users/u1'] = () => json(200, me);
+    const stale = { ...me };
+    queryClient.setQueryData(['auth', 'me'], stale);
+    let respond!: () => void;
+    answers['GET /auth/me'] = () =>
+      new Promise<Response>((resolve) => (respond = () => resolve(json(200, { ...me, phoneNumber: '+33700000000' }))));
+    const { user } = await renderAccount();
+    await fill(user, /^Prénom/, 'Léna');
+    respond();
+    await waitFor(() => expect(field(/^Téléphone/)).toHaveValue('+33700000000'));
+
+    await save(user);
+    await waitFor(() => expect(calls('PUT', '/users/u1')).toHaveLength(1));
+    expect(calls('PUT', '/users/u1')[0]).toMatchObject({ firstName: 'Léna', phoneNumber: '+33700000000' });
+  });
+
+  it('ignores a profile refresh that answers after a save or a sign-out', async () => {
+    answers['PUT /users/u1'] = () => json(200, { ...me, firstName: 'Léna' });
+    answers['POST /auth/logout'] = noContent;
+    queryClient.setQueryData(['auth', 'me'], { ...me });
+    const pending: (() => void)[] = [];
+    answers['GET /auth/me'] = () =>
+      new Promise<Response>((resolve) => pending.push(() => resolve(json(200, me))));
+    const { user } = await renderAccount();
+    await save(user);
+    await screen.findByText('Informations enregistrées');
+    pending.splice(0).forEach((answer) => answer());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Léna Martin')).toBeInTheDocument();
+
+    void queryClient.refetchQueries({ queryKey: ['auth', 'me'] });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await user.click(screen.getAllByRole('button', { name: 'Se déconnecter' })[0]);
+    await screen.findByRole('heading', { level: 1, name: 'Connexion' });
+    pending[0]();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(queryClient.getQueryData(['auth', 'me'])).toBeNull();
+  });
+
+  it('shows the account now signed in by another tab, without data of the previous one', async () => {
+    queryClient.setQueryData(['auth', 'me'], { ...me, id: 'u0', firstName: 'Paul' });
+    queryClient.setQueryData(['clocks', 'current'], { id: 's1' });
+    await renderAccount();
+    await waitFor(() => expect(field(/^Prénom/)).toHaveValue('Léa'));
+    expect(queryClient.getQueryData(['clocks', 'current'])).toBeUndefined();
+  });
+
+  it('explains a save refused because another account is signed in', async () => {
+    answers['PUT /users/u1'] = () => apiError(403, 'FORBIDDEN');
+    const { user } = await renderAccount();
+    await save(user);
+    expect(await screen.findByText(/Un autre compte est maintenant connecté/)).toBeInTheDocument();
+  });
+
   it('shows the login page when the session has expired', async () => {
-    answers['PUT /users/me'] = () => apiError(401, 'UNAUTHENTICATED');
+    answers['PUT /users/u1'] = () => apiError(401, 'UNAUTHENTICATED');
     answers['POST /auth/refresh'] = () => apiError(401, 'UNAUTHENTICATED');
     const { user } = await renderAccount();
     await save(user);
@@ -162,7 +217,7 @@ describe('profile', () => {
   });
 
   it('keeps the typed values when the server fails', async () => {
-    answers['PUT /users/me'] = () => apiError(500, 'INTERNAL_ERROR');
+    answers['PUT /users/u1'] = () => apiError(500, 'INTERNAL_ERROR');
     const { user } = await renderAccount();
     await fill(user, /^Nom/, 'Durand');
     await save(user);
@@ -266,11 +321,11 @@ describe('deletion', () => {
     await user.click(within(confirmation()).getByRole('button', { name: 'Annuler' }));
     expect(screen.queryByRole('group')).not.toBeInTheDocument();
     expect(deleteButton()).toHaveFocus();
-    expect(calls('DELETE', '/users/me')).toEqual([]);
+    expect(calls('DELETE', '/users/u1')).toEqual([]);
   });
 
   it('deletes the account, then shows the login page without calling logout', async () => {
-    answers['DELETE /users/me'] = noContent;
+    answers['DELETE /users/u1'] = noContent;
     const { router, user } = await renderAccount();
     queryClient.setQueryData(['clocks', 'current'], { id: 's1' });
     await user.click(deleteButton());
@@ -280,14 +335,14 @@ describe('deletion', () => {
     expect(router.state.location.pathname).toBe('/connexion');
     expect(router.state.location.state).toBeNull();
     expect(screen.getByText('Votre compte a été supprimé')).toBeInTheDocument();
-    expect(calls('DELETE', '/users/me')).toHaveLength(1);
+    expect(calls('DELETE', '/users/u1')).toHaveLength(1);
     expect(calls('POST', '/auth/logout')).toEqual([]);
     // Nothing of the deleted user stays in the cache
     expect(queryClient.getQueryData(['clocks', 'current'])).toBeUndefined();
   });
 
   it('tells a manager to hand over their team first', async () => {
-    answers['DELETE /users/me'] = () => apiError(409, 'CONFLICT');
+    answers['DELETE /users/u1'] = () => apiError(409, 'CONFLICT');
     const { router, user } = await renderAccount('manager');
     await user.click(deleteButton());
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
@@ -295,8 +350,24 @@ describe('deletion', () => {
     expect(router.state.location.pathname).toBe('/mon-compte');
   });
 
+  it('only ever targets the account on screen, whoever the cookies belong to', async () => {
+    answers['DELETE /users/u1'] = () => apiError(403, 'FORBIDDEN');
+    const { user } = await renderAccount();
+    await user.click(deleteButton());
+    await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
+    expect(await screen.findByText(/Un autre compte est maintenant connecté/)).toBeInTheDocument();
+    expect(calls('DELETE', '/users/me')).toEqual([]);
+  });
+
+  it('brings the focus back to the open confirmation', async () => {
+    const { user } = await renderAccount();
+    await user.click(deleteButton());
+    await user.click(deleteButton());
+    expect(confirmation()).toHaveFocus();
+  });
+
   it('treats an account already deleted as deleted', async () => {
-    answers['DELETE /users/me'] = () => apiError(404, 'NOT_FOUND');
+    answers['DELETE /users/u1'] = () => apiError(404, 'NOT_FOUND');
     const { user } = await renderAccount();
     await user.click(deleteButton());
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
@@ -304,7 +375,7 @@ describe('deletion', () => {
   });
 
   it('can be retried after a server error', async () => {
-    answers['DELETE /users/me'] = () => apiError(500, 'INTERNAL_ERROR');
+    answers['DELETE /users/u1'] = () => apiError(500, 'INTERNAL_ERROR');
     const { user } = await renderAccount();
     await user.click(deleteButton());
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
