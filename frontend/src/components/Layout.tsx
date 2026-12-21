@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
-import { ClockIcon, SignOutIcon } from '@phosphor-icons/react';
+import { ClockIcon, SignOutIcon, UserCircleIcon } from '@phosphor-icons/react';
 import { ROLE_LABELS, useAuth, useCurrentUser, type User } from '../auth/auth-context';
 import { APP_NAME, usePageTitle } from '../lib/page-title';
-import { navItemsFor } from '../lib/navigation';
+import { ACCOUNT_PATH, navItemsFor } from '../lib/navigation';
 import { Button } from './ui';
 import './Layout.css';
 
@@ -70,13 +70,16 @@ function Layout() {
         </nav>
 
         <div className="sidebar-user">
-          <span className="avatar" aria-hidden="true">
-            {initials(user)}
-          </span>
-          <div className="sidebar-user-text">
-            <span className="sidebar-user-name">{fullName}</span>
-            <span className="sidebar-user-role">{ROLE_LABELS[user.role]}</span>
-          </div>
+          <NavLink to={ACCOUNT_PATH} className="sidebar-account" title="Mon compte">
+            <span className="avatar" aria-hidden="true">
+              {initials(user)}
+            </span>
+            <span className="sidebar-user-text">
+              <span className="visually-hidden">Mon compte : </span>
+              <span className="sidebar-user-name">{fullName}</span>
+              <span className="sidebar-user-role">{ROLE_LABELS[user.role]}</span>
+            </span>
+          </NavLink>
           <Button variant="icon" aria-label="Se déconnecter" loading={pending} onClick={handleLogout}>
             <SignOutIcon size={18} aria-hidden="true" />
           </Button>
@@ -90,16 +93,15 @@ function Layout() {
               <span className="page-date">{todayLabel.format(new Date())}</span>
               <h1>{title}</h1>
             </div>
-            {/* The sidebar is hidden on mobile: sign-out moves to the page header */}
-            <Button
-              variant="icon"
-              className="header-logout"
-              aria-label="Se déconnecter"
-              loading={pending}
-              onClick={handleLogout}
-            >
-              <SignOutIcon size={20} aria-hidden="true" />
-            </Button>
+            {/* The sidebar is hidden on mobile: account and sign-out move to the page header */}
+            <div className="header-actions">
+              <NavLink to={ACCOUNT_PATH} className="btn btn-icon" aria-label="Mon compte">
+                <UserCircleIcon size={20} aria-hidden="true" />
+              </NavLink>
+              <Button variant="icon" aria-label="Se déconnecter" loading={pending} onClick={handleLogout}>
+                <SignOutIcon size={20} aria-hidden="true" />
+              </Button>
+            </div>
           </header>
           <Outlet />
         </main>

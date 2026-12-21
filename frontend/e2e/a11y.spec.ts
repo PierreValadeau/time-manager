@@ -16,6 +16,12 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
   { name: 'Nouveau mot de passe (lien invalide)', path: '/reset-password', session: 'anonymous' },
   { name: 'Accueil', path: '/', session: 'employee' },
   { name: 'Mes heures', path: '/mes-heures', session: 'employee', ready: page => page.getByRole('table') },
+  {
+    name: 'Mon compte',
+    path: '/mon-compte',
+    session: 'employee',
+    ready: page => page.getByRole('button', { name: 'Supprimer mon compte' }),
+  },
   { name: 'Mon équipe', path: '/equipe', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Équipes', path: '/equipes', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Détail de l’équipe', path: '/equipes/team-1', session: 'manager', ready: page => page.getByRole('table') },

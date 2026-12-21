@@ -37,6 +37,7 @@ export function RequireAuth() {
   }
 
   if (auth.status === 'anonymous') {
+    if (auth.signedOut) return <Navigate to={LOGIN_PATH} replace />;
     const from = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to={LOGIN_PATH} replace state={{ from } satisfies LoginLocationState} />;
   }

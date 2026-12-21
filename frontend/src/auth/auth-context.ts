@@ -8,6 +8,7 @@ export type User = {
   firstName: string;
   lastName: string;
   email: string;
+  phoneNumber?: string | null;
   role: Role;
 };
 
@@ -32,12 +33,14 @@ export type AuthState =
   | { status: 'loading'; user: null }
   // The session could not be checked: 'network' when no response came back, 'server' for an error response
   | { status: 'error'; user: null; reason: 'network' | 'server' }
-  | { status: 'anonymous'; user: null }
+  // signedOut: the user chose to leave, as opposed to an expired session or a first visit
+  | { status: 'anonymous'; user: null; signedOut: boolean }
   | { status: 'authenticated'; user: User };
 
 export type AuthContextValue = AuthState & {
   login: (credentials: Credentials) => Promise<User>;
   logout: () => Promise<void>;
+  endSession: () => void;
   retry: () => void;
 };
 
