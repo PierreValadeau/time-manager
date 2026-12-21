@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ClockIcon, SignOutIcon, UserCircleIcon } from '@phosphor-icons/react';
 import { ROLE_LABELS, useAuth, useCurrentUser, type User } from '../auth/auth-context';
 import { APP_NAME, usePageTitle } from '../lib/page-title';
 import { ACCOUNT_PATH, navItemsFor } from '../lib/navigation';
+import { useFocusOnNavigation } from '../lib/useFocusOnNavigation';
 import { Button } from './ui';
 import './Layout.css';
 
@@ -47,6 +48,8 @@ function useLogout() {
 // Layout commun à toutes les pages : navigation, en-tête de page, contenu de la route courante
 function Layout() {
   const title = usePageTitle();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useFocusOnNavigation(titleRef);
   const user = useCurrentUser();
   const { pending, handleLogout } = useLogout();
   const navItems = navItemsFor(user.role);
@@ -91,7 +94,9 @@ function Layout() {
           <header className="page-header">
             <div className="page-heading">
               <span className="page-date">{todayLabel.format(new Date())}</span>
-              <h1>{title}</h1>
+              <h1 ref={titleRef} tabIndex={-1}>
+                {title}
+              </h1>
             </div>
             {/* The sidebar is hidden on mobile: account and sign-out move to the page header */}
             <div className="header-actions">
