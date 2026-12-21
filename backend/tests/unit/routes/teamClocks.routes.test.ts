@@ -12,12 +12,14 @@ vi.mock('../../../src/lib/prisma', () => ({
   default: {
     team: { findUnique: vi.fn() },
     clock: { findMany: vi.fn(), count: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
 const findTeamMock = prisma.team.findUnique as unknown as Mock;
 const findManyMock = prisma.clock.findMany as unknown as Mock;
 const countMock = prisma.clock.count as unknown as Mock;
+const queryRawMock = prisma.$queryRaw as unknown as Mock;
 
 const SECRET = 'test-secret-that-is-at-least-32-characters';
 const NOW = new Date('2026-11-04T12:00:00Z');
@@ -57,11 +59,11 @@ afterAll(() => {
   server.close();
 });
 
-// Applies the page query of the status filter (id in ...) to the mocked rows
-const mockRows = (rows: { id: string }[]) =>
-  findManyMock.mockImplementation(({ where }) =>
-    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
-  );
+// The database picks the ids and counts them (rule tested in tests/db), then the page is loaded
+const mockStatusRows = (rows: { id: string }[], total = rows.length) => {
+  queryRawMock.mockResolvedValueOnce(rows.map(({ id }) => ({ id }))).mockResolvedValueOnce([{ total }]);
+  findManyMock.mockResolvedValue(rows);
+};
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -77,6 +79,7 @@ beforeEach(async () => {
   );
   findManyMock.mockResolvedValue([]);
   countMock.mockResolvedValue(0);
+  queryRawMock.mockImplementation(async query => (query.sql.includes('COUNT') ? [{ total: 0 }] : []));
 });
 
 afterEach(() => {
@@ -143,11 +146,9 @@ describe('GET /teams/:id/clocks: access', () => {
 
 describe('GET /teams/:id/clocks', () => {
   it('lists the anomalies of every member with their name, most recent first', async () => {
-    mockRows([
+    mockStatusRows([
       // Still open after 3 days: anomaly
       dbClock('c3', BRUNO, '2026-11-01T07:00:00Z', null),
-      // 8 h: closed, filtered out
-      dbClock('c2', CAMILLE, '2026-10-30T07:00:00Z', '2026-10-30T15:00:00Z'),
       // 20 h, never corrected: anomaly
       dbClock('c1', CAMILLE, '2026-10-28T07:00:00Z', '2026-10-29T03:00:00Z'),
     ]);
@@ -171,13 +172,13 @@ describe('GET /teams/:id/clocks', () => {
         user: { id: CAMILLE, firstName: 'Camille', lastName: 'Durand' },
       }),
     ]);
-    // One query for the whole team, one for the sessions of the page
-    expect(findManyMock).toHaveBeenCalledTimes(2);
-    expect(findManyMock.mock.calls[0][0].where).toEqual({
-      userId: { in: [CAMILLE, BRUNO] },
-      clockIn: { gte: new Date('2026-09-30T22:00:00Z'), lt: new Date('2026-11-04T23:00:00Z') },
-      correctedById: null,
-    });
+    // The whole team at once: its page of ids and their count
+    expect(queryRawMock).toHaveBeenCalledTimes(2);
+    expect(queryRawMock.mock.calls[0][0].values.slice(0, 3)).toEqual([
+      [CAMILLE, BRUNO],
+      new Date('2026-09-30T22:00:00Z'),
+      new Date('2026-11-04T23:00:00Z'),
+    ]);
   });
 
   it('answers an empty page for a team without members, without reading clocks', async () => {
