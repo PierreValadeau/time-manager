@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
-import { correctClock, getClockSummary, toggleClock } from '../../../src/services/clock.service';
+import { correctClock, getClockSummary, listSessions, toggleClock } from '../../../src/services/clock.service';
 
 const THRESHOLD_HOURS = 14;
 let userId: string;
@@ -73,6 +73,30 @@ describe('toggleClock (PostgreSQL)', () => {
     expect(await prisma.clock.findUniqueOrThrow({ where: { id: later.id } })).toMatchObject({
       clockOut: null,
     });
+  });
+});
+
+describe('listSessions (PostgreSQL)', () => {
+  it('finds, counts and paginates the sessions of each status, most recent first', async () => {
+    const add = (clockIn: string, clockOut: string | null, correctedById: string | null = null) =>
+      prisma.clock.create({
+        data: { userId, clockIn: new Date(clockIn), clockOut: clockOut && new Date(clockOut), correctedById },
+      });
+    const long = await add('2026-10-01T07:00:00Z', '2026-10-02T07:00:00Z');
+    const corrected = await add('2026-10-02T08:00:00Z', '2026-10-03T07:00:00Z', userId);
+    const day = await add('2026-10-04T07:00:00Z', '2026-10-04T15:00:00Z');
+    const forgotten = await add('2026-10-05T07:00:00Z', null);
+    const list = async (status: 'open' | 'closed' | 'anomaly', now: string, page = 1, limit = 20) => {
+      const options = { now: new Date(now), anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' };
+      const { data, meta } = await listSessions(userId, { status, page, limit }, options);
+      return [data.map(session => session.id), meta.total];
+    };
+
+    expect(await list('open', '2026-10-05T12:00:00Z')).toEqual([[forgotten.id], 1]);
+    expect(await list('open', '2026-10-07T12:00:00Z')).toEqual([[], 0]);
+    expect(await list('closed', '2026-10-07T12:00:00Z')).toEqual([[day.id, corrected.id], 2]);
+    expect(await list('anomaly', '2026-10-07T12:00:00Z')).toEqual([[forgotten.id, long.id], 2]);
+    expect(await list('anomaly', '2026-10-07T12:00:00Z', 2, 1)).toEqual([[long.id], 2]);
   });
 });
 

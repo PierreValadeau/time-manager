@@ -61,6 +61,12 @@ const clock = (clockIn: string, clockOut: string | null = null) => ({
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
 
+// Applies the page query of the status filter (id in ...) to the mocked rows
+const mockRows = (rows: { id: string }[]) =>
+  findManyMock.mockImplementation(({ where }) =>
+    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
+  );
+
 beforeEach(() => {
   vi.clearAllMocks();
   updateManyMock.mockResolvedValue({ count: 1 });
@@ -271,8 +277,8 @@ describe('listSessions', () => {
     expect(result.data[0]).toMatchObject({ status: 'closed', workedMinutes: 300 });
   });
 
-  it('filters on the status, then paginates in memory', async () => {
-    findManyMock.mockResolvedValue([
+  it('filters on the status, then loads only the page', async () => {
+    mockRows([
       { ...clock('2026-10-07T07:00:00Z', '2026-10-07T12:00:00Z'), id: 'c3' },
       { ...clock('2026-10-06T07:00:00Z', '2026-10-06T12:00:00Z'), id: 'c2' },
       { ...clock('2026-10-04T07:00:00Z', '2026-10-05T07:00:00Z'), id: 'anomaly' },
