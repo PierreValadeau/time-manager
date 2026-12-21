@@ -19,6 +19,9 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 - Frontend: http://localhost:5173
 - API: http://localhost:3000/api/v1/health
+- Emails (Mailpit): http://localhost:8025. Every email of the dev stack lands there (setup and reset links), none is really sent
+
+To run the API outside Docker, or in production, set the `SMTP_*` and `MAIL_FROM` variables described in `backend/.env.example`: the API does not start without them.
 
 After pulling changes to dependencies or to the Prisma schema, run `docker compose up --build -V`.
 
