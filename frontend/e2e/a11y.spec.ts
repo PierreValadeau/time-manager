@@ -2,8 +2,8 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Result } from 'axe-core';
 import { mkdir, writeFile } from 'node:fs/promises';
-import type { Role, User } from '../src/auth/auth-context.ts';
 import { REPORT_DIR, type PageReport, type Violation } from './a11y-report.ts';
+import type { Role, User } from '../src/auth/auth-context.ts';
 
 // Who is signed in when the page is audited: 'anonymous' for the public pages
 type Session = Role | 'anonymous';
@@ -15,37 +15,12 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
   // Without a token: the page removes it from the URL, which must not change here
   { name: 'Nouveau mot de passe (lien invalide)', path: '/reset-password', session: 'anonymous' },
   { name: 'Accueil', path: '/', session: 'employee' },
-  {
-    name: 'Mes heures',
-    path: '/mes-heures',
-    session: 'employee',
-    ready: page => page.getByRole('table'),
-  },
-  {
-    name: 'Mon équipe',
-    path: '/equipe',
-    session: 'manager',
-    ready: page => page.getByRole('table'),
-  },
+  { name: 'Mes heures', path: '/mes-heures', session: 'employee', ready: page => page.getByRole('table') },
+  { name: 'Mon équipe', path: '/equipe', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Équipes', path: '/equipes', session: 'manager', ready: page => page.getByRole('table') },
-  {
-    name: 'Détail de l’équipe',
-    path: '/equipes/team-1',
-    session: 'manager',
-    ready: page => page.getByRole('table'),
-  },
-  {
-    name: 'Nouvelle équipe',
-    path: '/equipes/nouvelle',
-    session: 'manager',
-    ready: page => page.getByLabel('Nom'),
-  },
-  {
-    name: 'Modifier l’équipe',
-    path: '/equipes/team-1/modifier',
-    session: 'manager',
-    ready: page => page.getByLabel('Nom'),
-  },
+  { name: 'Détail de l’équipe', path: '/equipes/team-1', session: 'manager', ready: page => page.getByRole('table') },
+  { name: 'Nouvelle équipe', path: '/equipes/nouvelle', session: 'manager', ready: page => page.getByLabel('Nom') },
+  { name: 'Modifier l’équipe', path: '/equipes/team-1/modifier', session: 'manager', ready: page => page.getByLabel('Nom') },
   { name: 'Page introuvable', path: '/page-inexistante', session: 'employee' },
 ];
 
@@ -62,10 +37,7 @@ function toViolation({ id, impact, help, helpUrl, nodes }: Result): Violation {
   };
 }
 
-const UNAUTHORIZED = {
-  status: 401,
-  json: { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
-};
+const UNAUTHORIZED = { status: 401, json: { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } } };
 
 function fakeUser(role: Role): User {
   return {
@@ -88,11 +60,7 @@ function fakeSummary(url: string) {
   const today = localDay(new Date());
   const periods = [];
   const [year, month, day] = from.split('-').map(Number);
-  for (
-    let date = new Date(year, month - 1, day);
-    localDay(date) <= to && localDay(date) <= today;
-    date.setDate(date.getDate() + 1)
-  ) {
+  for (let date = new Date(year, month - 1, day); localDay(date) <= to && localDay(date) <= today; date.setDate(date.getDate() + 1)) {
     if (date.getDay() === 0 || date.getDay() === 6) continue;
     const at = (hours: number, minutes: number) =>
       new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes).toISOString();
@@ -115,41 +83,28 @@ function fakeSummary(url: string) {
 // Routes registered last are matched first, so the catch-all comes before the specific ones
 async function mockApi(page: Page, session: Session) {
   await page.route('**/api/v1/**', route =>
-    route.fulfill({
-      status: 404,
-      json: { error: { code: 'NOT_FOUND', message: 'Not mocked in e2e/a11y.spec.ts' } },
-    })
+    route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Not mocked in e2e/a11y.spec.ts' } } }),
   );
   // Off duty, nothing clocked today: the home page shows the clock-in button and an empty history
   await page.route('**/api/v1/users/me/clocks/current', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/users/me/clocks?*', route =>
-    route.fulfill({ json: { data: [], meta: { page: 1, limit: 100, total: 0 } } })
+    route.fulfill({ json: { data: [], meta: { page: 1, limit: 100, total: 0 } } }),
   );
   // One anomaly, so the warning shows
   await page.route('**/api/v1/users/me/clocks?status=anomaly&from=*', route =>
-    route.fulfill({ json: { data: [], meta: { page: 1, limit: 1, total: 1 } } })
+    route.fulfill({ json: { data: [], meta: { page: 1, limit: 1, total: 1 } } }),
   );
-  await page.route('**/api/v1/users/me/clocks/summary?*', route =>
-    route.fulfill({ json: fakeSummary(route.request().url()) })
-  );
+  await page.route('**/api/v1/users/me/clocks/summary?*', route => route.fulfill({ json: fakeSummary(route.request().url()) }));
   // Manager dashboard: one managed team, one session to correct, a "-" to explain
   const managerId = fakeUser('manager').id;
   const person = (id: string, firstName: string) => ({ id, firstName, lastName: 'Durand' });
   await page.route('**/api/v1/teams?*', route =>
     route.fulfill({
       json: {
-        data: [
-          {
-            id: 'team-1',
-            name: 'Support N1',
-            description: null,
-            manager: person(managerId, 'Camille'),
-            memberCount: 2,
-          },
-        ],
+        data: [{ id: 'team-1', name: 'Support N1', description: null, manager: person(managerId, 'Camille'), memberCount: 2 }],
         meta: { page: 1, limit: 100, total: 1 },
       },
-    })
+    }),
   );
   await page.route('**/api/v1/teams/team-1', route =>
     route.fulfill({
@@ -160,15 +115,12 @@ async function mockApi(page: Page, session: Session) {
         manager: person(managerId, 'Camille'),
         members: [person('u1', 'Bruno'), person('u2', 'Lina')],
       },
-    })
+    }),
   );
   await page.route('**/api/v1/users?*', route =>
     route.fulfill({
-      json: {
-        data: [{ ...person('u9', 'Nadia'), role: 'manager' }],
-        meta: { page: 1, limit: 100, total: 1 },
-      },
-    })
+      json: { data: [{ ...person('u9', 'Nadia'), role: 'manager' }], meta: { page: 1, limit: 100, total: 1 } },
+    }),
   );
   await page.route('**/api/v1/teams/team-1/summary?*', route =>
     route.fulfill({
@@ -177,50 +129,25 @@ async function mockApi(page: Page, session: Session) {
         averageDailyMinutes: 438,
         averageWeeklyMinutes: null,
         members: [
-          {
-            userId: 'u1',
-            firstName: 'Bruno',
-            lastName: 'Durand',
-            averageDailyMinutes: 431,
-            averageWeeklyMinutes: 2110,
-          },
-          {
-            userId: 'u2',
-            firstName: 'Lina',
-            lastName: 'Durand',
-            averageDailyMinutes: null,
-            averageWeeklyMinutes: null,
-          },
+          { userId: 'u1', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110 },
+          { userId: 'u2', firstName: 'Lina', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null },
         ],
       },
-    })
+    }),
   );
   await page.route('**/api/v1/reports?*', route =>
     route.fulfill({
       json: {
         scope: { teamId: 'team-1', employees: 2 },
-        kpis: {
-          punctualityRate: { value: 91.4, unit: 'percent' },
-          overtimeMinutes: { value: 75, unit: 'minutes' },
-        },
+        kpis: { punctualityRate: { value: 91.4, unit: 'percent' }, overtimeMinutes: { value: 75, unit: 'minutes' } },
       },
-    })
+    }),
   );
   await page.route('**/api/v1/teams/team-1/clocks?*', route => {
     const clockIn = new Date(Date.now() - 3 * 86_400_000).toISOString();
     route.fulfill({
       json: {
-        data: [
-          {
-            id: 'c1',
-            userId: 'u1',
-            clockIn,
-            clockOut: null,
-            workedMinutes: null,
-            status: 'anomaly',
-            user: person('u1', 'Bruno'),
-          },
-        ],
+        data: [{ id: 'c1', userId: 'u1', clockIn, clockOut: null, workedMinutes: null, status: 'anomaly', user: person('u1', 'Bruno') }],
         meta: { page: 1, limit: 100, total: 1 },
       },
     });
@@ -228,7 +155,7 @@ async function mockApi(page: Page, session: Session) {
   // A visitor gets 401 on both: the app then shows the login page
   await page.route('**/api/v1/auth/refresh', route => route.fulfill(UNAUTHORIZED));
   await page.route('**/api/v1/auth/me', route =>
-    route.fulfill(session === 'anonymous' ? UNAUTHORIZED : { json: fakeUser(session) })
+    route.fulfill(session === 'anonymous' ? UNAUTHORIZED : { json: fakeUser(session) }),
   );
 }
 
