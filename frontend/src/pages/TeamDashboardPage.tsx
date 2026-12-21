@@ -1,5 +1,5 @@
 import { WarningCircleIcon } from '@phosphor-icons/react';
-import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCurrentUser } from '../auth/auth-context';
 import PeriodPicker from '../components/PeriodPicker';
@@ -531,9 +531,21 @@ function TeamDashboardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const teams = useManagedTeams(user);
   const showToast = useToast();
+  const onPage = useRef(false);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   // Held here: the form, or its whole team, can be gone before the answer
-  const correct = useCorrectSession(session =>
-    showToast(`Session de ${fullName(session.user)} corrigée`)
+  const correct = useCorrectSession(
+    session => showToast(`Session de ${fullName(session.user)} corrigée`),
+    (session, error) => {
+      // The page shows its own errors: the toast is for a user who has left it
+      if (!onPage.current)
+        showToast(`Session de ${fullName(session.user)} : ${correctionError(error)}`, 'error');
+    }
   );
 
   const periodParam = searchParams.get(PERIOD_PARAM);

@@ -13,6 +13,7 @@ vi.mock('../../../src/lib/prisma', () => ({
     user: { findUnique: vi.fn() },
     teamMember: { findFirst: vi.fn() },
     clock: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -21,6 +22,7 @@ const findMembershipMock = prisma.teamMember.findFirst as unknown as Mock;
 const findFirstMock = prisma.clock.findFirst as unknown as Mock;
 const findManyMock = prisma.clock.findMany as unknown as Mock;
 const countMock = prisma.clock.count as unknown as Mock;
+const queryRawMock = prisma.$queryRaw as unknown as Mock;
 
 const SECRET = 'test-secret-that-is-at-least-32-characters';
 const NOW = new Date('2026-10-07T16:00:00Z');
@@ -55,11 +57,11 @@ afterAll(() => {
   server.close();
 });
 
-// Applies the page query of the status filter (id in ...) to the mocked rows
-const mockRows = (rows: { id: string }[]) =>
-  findManyMock.mockImplementation(({ where }) =>
-    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
-  );
+// The database picks the ids and counts them (rule tested in tests/db), then the page is loaded
+const mockStatusRows = (rows: { id: string }[], total = rows.length) => {
+  queryRawMock.mockResolvedValueOnce(rows.map(({ id }) => ({ id }))).mockResolvedValueOnce([{ total }]);
+  findManyMock.mockResolvedValue(rows);
+};
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -242,53 +244,29 @@ describe('GET /users/:id/clocks', () => {
     expect(countMock).toHaveBeenCalledWith({ where: { userId: CAMILLE, clockIn: range } });
   });
 
-  it('filters on the status computed by sessionStatus', async () => {
-    mockRows([
-      dbClock('open', '2026-10-07T07:00:00Z'),
-      dbClock('closed', '2026-10-06T07:00:00Z', '2026-10-06T15:00:00Z'),
-      dbClock('forgotten', '2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'),
-    ]);
+  it('filters on the status in the database, then loads only the page', async () => {
+    mockStatusRows([dbClock('forgotten', '2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z')], 11);
 
-    const res = await get(nadia, `/users/${CAMILLE}/clocks?status=anomaly`);
+    const res = await get(
+      nadia,
+      `/users/${CAMILLE}/clocks?status=anomaly&from=2026-10-05&to=2026-10-11&page=2&limit=10`
+    );
 
     expect(res.status).toBe(200);
-    expect(res.body.data.map((s: { id: string }) => s.id)).toEqual(['forgotten']);
-    expect(res.body.meta).toEqual({ page: 1, limit: 20, total: 1 });
-    // Light rows first, then only the sessions of the page
-    expect(findManyMock).toHaveBeenNthCalledWith(1, {
-      where: { userId: CAMILLE, clockIn: undefined, correctedById: null },
-      select: { id: true, clockIn: true, clockOut: true, correctedById: true },
-      orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
-    });
-    expect(findManyMock).toHaveBeenNthCalledWith(2, {
-      where: { id: { in: ['forgotten'] } },
-      orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
-    });
-    expect(countMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['open', ['open']],
-    ['closed', ['closed']],
-  ])('filters on status=%s', async (status, ids) => {
-    mockRows([
-      dbClock('open', '2026-10-07T07:00:00Z'),
-      dbClock('closed', '2026-10-06T07:00:00Z', '2026-10-06T15:00:00Z'),
-      dbClock('forgotten', '2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'),
+    expect(res.body.data).toEqual([expect.objectContaining({ id: 'forgotten', status: 'anomaly' })]);
+    expect(res.body.meta).toEqual({ page: 2, limit: 10, total: 11 });
+    const [query] = queryRawMock.mock.calls[0];
+    expect(query.values).toEqual([
+      [CAMILLE],
+      new Date('2026-10-04T22:00:00Z'),
+      new Date('2026-10-11T22:00:00Z'),
+      NOW,
+      14 * 3600,
+      10,
+      10,
     ]);
-    const res = await get(camille, `/users/${CAMILLE}/clocks?status=${status}`);
-    expect(res.body.data.map((s: { id: string }) => s.id)).toEqual(ids);
-  });
-
-  it('combines status with from and to, reading the whole range without skip nor take', async () => {
-    await get(camille, `/users/${CAMILLE}/clocks?status=anomaly&from=2026-10-05&to=2026-10-11&page=2`);
     expect(findManyMock).toHaveBeenCalledWith({
-      where: {
-        userId: CAMILLE,
-        clockIn: { gte: new Date('2026-10-04T22:00:00Z'), lt: new Date('2026-10-11T22:00:00Z') },
-        correctedById: null,
-      },
-      select: { id: true, clockIn: true, clockOut: true, correctedById: true },
+      where: { id: { in: ['forgotten'] } },
       orderBy: [{ clockIn: 'desc' }, { id: 'desc' }],
     });
   });

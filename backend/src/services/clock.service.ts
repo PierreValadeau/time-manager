@@ -151,12 +151,16 @@ export type HistoryOptions = {
   timezone: string;
 };
 
-// What the database can already rule out for each status
-const STATUS_PREFILTERS: Record<SessionStatus, Prisma.ClockWhereInput> = {
-  open: { clockOut: null },
-  closed: { clockOut: { not: null } },
-  anomaly: { correctedById: null },
-};
+// SQL twin of sessionStatus (hours.service.ts): Prisma cannot compare two columns.
+// tests/db checks that both agree
+function statusCondition(status: SessionStatus, now: Date, anomalyThresholdHours: number): Prisma.Sql {
+  const isAnomaly = Prisma.sql`(corrected_by IS NULL AND COALESCE(clock_out, ${now}::timestamptz) - clock_in
+    > make_interval(secs => ${anomalyThresholdHours * 3600}::float8))`;
+  if (status === 'anomaly') return isAnomaly;
+  return status === 'open'
+    ? Prisma.sql`clock_out IS NULL AND NOT ${isAnomaly}`
+    : Prisma.sql`clock_out IS NOT NULL AND NOT ${isAnomaly}`;
+}
 
 // GET /users/:id/clocks (one user) and GET /teams/:id/clocks (its members): paginated, most recent first
 export async function listSessions(
@@ -183,20 +187,23 @@ export async function listSessions(
     return { data: rows.map(toDto), meta: { page, limit, total } };
   }
 
-  // Prisma cannot compare two columns: sessionStatus filters light rows, then only the page is loaded
-  const candidates = await prisma.clock.findMany({
-    where: { ...where, ...STATUS_PREFILTERS[status] },
-    select: { id: true, clockIn: true, clockOut: true, correctedById: true },
-    orderBy,
-  });
-  const ids = candidates
-    .filter(clock => sessionStatus(clock, now, anomalyThresholdHours) === status)
-    .map(clock => clock.id);
-  const pageIds = ids.slice(skip, skip + limit);
-  const rows = pageIds.length
-    ? await prisma.clock.findMany({ where: { id: { in: pageIds } }, orderBy })
+  const range = clockInRange(from, to, timezone);
+  const matching = Prisma.sql`
+    FROM clocks
+    WHERE user_id = ANY(${[userIds].flat()}::uuid[])
+      ${range?.gte ? Prisma.sql`AND clock_in >= ${range.gte}::timestamptz` : Prisma.empty}
+      ${range?.lt ? Prisma.sql`AND clock_in < ${range.lt}::timestamptz` : Prisma.empty}
+      AND ${statusCondition(status, now, anomalyThresholdHours)}`;
+  const [ids, [{ total }]] = await Promise.all([
+    prisma.$queryRaw<{ id: string }[]>(
+      Prisma.sql`SELECT id ${matching} ORDER BY clock_in DESC, id DESC LIMIT ${limit} OFFSET ${skip}`
+    ),
+    prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT COUNT(*)::int AS total ${matching}`),
+  ]);
+  const rows = ids.length
+    ? await prisma.clock.findMany({ where: { id: { in: ids.map(({ id }) => id) } }, orderBy })
     : [];
-  return { data: rows.map(toDto), meta: { page, limit, total: ids.length } };
+  return { data: rows.map(toDto), meta: { page, limit, total } };
 }
 
 export type ClockSummary = HoursSummary & {

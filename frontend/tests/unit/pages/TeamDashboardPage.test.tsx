@@ -129,6 +129,7 @@ function renderPage(path = '/equipe') {
           {
             element: <Layout />,
             children: [
+              { path: 'autre', element: <p>Autre page</p>, handle: { title: 'Autre' } satisfies RouteHandle },
               {
                 element: <RequireRole roles={MANAGER_ROLES} />,
                 children: [
@@ -442,6 +443,19 @@ describe('TeamDashboardPage', () => {
     // Once read, it does not follow to the next team
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Équipe' }), 'Support N1');
     await waitFor(() => expect(screen.queryByText(/La session chevauche/)).toBeNull());
+  });
+
+  it('reports a refused correction in a toast once the user has left the page', async () => {
+    let answer!: (res: Response) => void;
+    putResponse = () => new Promise<Response>((resolve) => (answer = resolve));
+    const router = renderPage();
+    await submit(await fillCorrection());
+    await act(() => router.navigate('/autre'));
+    expect(screen.queryByRole('heading', { name: 'Sessions à corriger' })).toBeNull();
+
+    answer(apiError(409, 'CONFLICT', 'La session chevauche une autre session'));
+
+    expect(await screen.findByText('Session de Bruno Durand : La session chevauche une autre session')).toHaveClass('toast');
   });
 
   it('leaves the focus alone when the user has moved on before the answer', async () => {

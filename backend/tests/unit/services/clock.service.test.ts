@@ -61,12 +61,6 @@ const clock = (clockIn: string, clockOut: string | null = null) => ({
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
 
-// Applies the page query of the status filter (id in ...) to the mocked rows
-const mockRows = (rows: { id: string }[]) =>
-  findManyMock.mockImplementation(({ where }) =>
-    Promise.resolve(where.id ? rows.filter(row => where.id.in.includes(row.id)) : rows)
-  );
-
 beforeEach(() => {
   vi.clearAllMocks();
   updateManyMock.mockResolvedValue({ count: 1 });
@@ -277,27 +271,11 @@ describe('listSessions', () => {
     expect(result.data[0]).toMatchObject({ status: 'closed', workedMinutes: 300 });
   });
 
-  it('filters on the status, then loads only the page', async () => {
-    mockRows([
-      { ...clock('2026-10-07T07:00:00Z', '2026-10-07T12:00:00Z'), id: 'c3' },
-      { ...clock('2026-10-06T07:00:00Z', '2026-10-06T12:00:00Z'), id: 'c2' },
-      { ...clock('2026-10-04T07:00:00Z', '2026-10-05T07:00:00Z'), id: 'anomaly' },
-      { ...clock('2026-10-03T07:00:00Z', '2026-10-03T12:00:00Z'), id: 'c1' },
-    ]);
-
-    const result = await listSessions(USER_ID, { status: 'closed', page: 2, limit: 2 }, options);
-
-    expect(result.data.map(s => s.id)).toEqual(['c1']);
-    expect(result.meta).toEqual({ page: 2, limit: 2, total: 3 });
-    expect(countMock).not.toHaveBeenCalled();
-  });
-
-  it('keeps a long corrected session out of the anomalies', async () => {
-    findManyMock.mockResolvedValue([
-      { ...clock('2026-10-04T07:00:00Z', '2026-10-05T07:00:00Z'), correctedById: 'manager-id' },
-    ]);
-    const result = await listSessions(USER_ID, { status: 'anomaly', page: 1, limit: 20 }, options);
-    expect(result.meta.total).toBe(0);
+  it('does not load any session when the status matches none', async () => {
+    queryRawMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ total: 0 }]);
+    const result = await listSessions(USER_ID, { status: 'closed', page: 1, limit: 20 }, options);
+    expect(result).toEqual({ data: [], meta: { page: 1, limit: 20, total: 0 } });
+    expect(findManyMock).not.toHaveBeenCalled();
   });
 });
 
