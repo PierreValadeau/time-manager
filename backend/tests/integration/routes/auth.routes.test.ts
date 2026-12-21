@@ -22,6 +22,7 @@ vi.mock('../../../src/lib/prisma', () => {
   db.$transaction.mockImplementation((cb: (tx: typeof db) => unknown) => cb(db));
   return { default: db };
 });
+vi.mock('../../../src/services/mail.service', () => ({ sendSetupLink: vi.fn(), sendResetLink: vi.fn() }));
 vi.mock('../../../src/lib/password', () => ({
   hashPassword: vi.fn().mockResolvedValue('dummy-hash'),
   verifyPassword: vi.fn(),
@@ -501,8 +502,6 @@ describe('POST /api/v1/auth/password/forgot', () => {
     vi.stubEnv('FRONTEND_URL', 'http://front.test');
     findUniqueMock.mockResolvedValue({ id: '001', email: input.email, deletedAt: null });
     updateResetMock.mockResolvedValue({ count: 0 });
-    // The real sendResetLink logs the link outside production
-    vi.spyOn(console, 'info').mockImplementation(() => {});
   });
 
   afterEach(() => {

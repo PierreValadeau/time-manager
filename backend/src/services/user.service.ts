@@ -3,7 +3,7 @@ import AppError from '../errors/AppError';
 import { escapeLike } from '../lib/escapeLike';
 import { frontendUrl } from '../lib/config';
 import prisma from '../lib/prisma';
-import { generateToken, hashToken } from '../lib/token';
+import { SETUP_TOKEN_TTL_MS, generateToken, hashToken } from '../lib/token';
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from '../schemas/user.schema';
 import { sendSetupLink } from './mail.service';
 import {
@@ -20,9 +20,6 @@ const CREATABLE_ROLES: Record<UserRole, UserRole[]> = {
   manager: ['employee'],
   employee: [],
 };
-
-// The link is single-use (used_at, see /auth/password/reset) and expires after 72 hours
-const SETUP_TOKEN_TTL_MS = 72 * 60 * 60 * 1000;
 
 const forbidden = () => new AppError(403, 'FORBIDDEN', 'Droits insuffisants pour cette action');
 
@@ -77,7 +74,8 @@ export async function createUser(actor: Caller, input: CreateUserInput) {
 
   const baseUrl = frontendUrl();
 
-  // The raw token is only sent in the link; the database keeps its SHA-256 hash
+  // The raw token is only sent in the link; the database keeps its SHA-256 hash.
+  // The link is single-use (used_at, see /auth/password/reset)
   const token = generateToken();
   const tokenHash = hashToken(token);
 

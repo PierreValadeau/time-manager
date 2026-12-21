@@ -4,6 +4,7 @@ import {
   anomalyThresholdHours,
   appTimezone,
   frontendUrl,
+  mailConfig,
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
 } from './lib/config';
@@ -15,6 +16,8 @@ punctualityDeadlineMinutes(); // also validates WORKDAY_START and LATE_TOLERANCE
 weeklyReferenceMinutes();
 // Setup links and Microsoft sign-in redirects are built from it
 frontendUrl();
+// Without it, new accounts would silently never receive their setup link
+mailConfig();
 
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => console.log(`API sur le port ${port}`));
