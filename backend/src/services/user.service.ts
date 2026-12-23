@@ -227,14 +227,35 @@ export async function updateUser(actor: Caller, id: string, input: UpdateUserInp
   // The admin account keeps its role, even when the admin asks: it is the only account that manages roles
   if (roleChanges && user.role === 'admin') throw forbidden();
 
-  let updatedUser: UserRecord;
-  try {
-    updatedUser = await prisma.user.update({
+  const write = (client: Prisma.TransactionClient) =>
+    client.user.update({
       // deletedAt repeated here: an account anonymized since the lookup must not get its data back
       where: { id: userId, deletedAt: null },
       data: input,
       select: userSelect,
     });
+
+  let updatedUser: UserRecord;
+  try {
+    // A demoted manager would leave their teams with a manager isTeamManager refuses: same rule as DELETE
+    updatedUser =
+      roleChanges && user.role === 'manager'
+        ? await prisma.$transaction(async tx => {
+            // FOR UPDATE waits for a team write in progress on this account (FK lock), so the count sees it
+            const [locked] = await tx.$queryRaw<{ id: string }[]>`
+              SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+            if (!locked) throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+            if ((await tx.team.count({ where: { managerId: userId } })) > 0) {
+              throw new AppError(
+                409,
+                'CONFLICT',
+                "Ce compte gère encore une équipe : elle doit d'abord être réattribuée",
+                [{ field: 'role', issue: 'manages_team' }],
+              );
+            }
+            return write(tx);
+          })
+        : await write(prisma);
   } catch (err) {
     if (isEmailTaken(err)) {
       throw new AppError(409, 'CONFLICT', 'Un utilisateur avec cet email existe déjà');

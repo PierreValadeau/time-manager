@@ -265,6 +265,20 @@ describe('updateUser (PostgreSQL)', () => {
     expect(await stored(gone.id)).toMatchObject({ lastName: 'supprimé', email: 'deleted-1@trinity.invalid' });
     lookup.mockRestore();
   });
+
+  it('refuses to demote a manager who still manages a team (409), then accepts once it is handed over', async () => {
+    const nadia = await prisma.user.create({ data: { ...body('nadia@trinity.com'), role: 'manager' } });
+    const paul = await prisma.user.create({ data: { ...body('paul@trinity.com'), role: 'manager' } });
+    const team = await prisma.team.create({ data: { name: 'Support N1', managerId: nadia.id } });
+    const demote = () => updateUser(admin, nadia.id, { ...body('nadia@trinity.com'), role: 'employee' });
+
+    await expect(demote()).rejects.toMatchObject({ status: 409, details: [{ field: 'role', issue: 'manages_team' }] });
+    expect((await stored(nadia.id)).role).toBe('manager');
+
+    await prisma.team.update({ where: { id: team.id }, data: { managerId: paul.id } });
+    await demote();
+    expect((await stored(nadia.id)).role).toBe('employee');
+  });
 });
 
 describe('anonymizeUser (PostgreSQL)', () => {
