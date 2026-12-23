@@ -43,6 +43,8 @@ Pour ces quatre étapes, l'API était simulée et le navigateur était Chromium.
 | Accueil : débordement de 18 px à 320 px avec un espacement de texte élargi | Corrigé | 1.4.12 |
 | Lien de mot de passe expiré : le titre de l'onglet ne correspondait pas à la page | Corrigé | 2.4.2 |
 | Messages de confirmation affichés 2,6 s seulement | **À décider** : composant partagé `ToastProvider` | Confort de lecture |
+| NVDA lit « Camille DémoEmployé » dans le lien du compte (nom et rôle collés) | Corrigé et revérifié avec NVDA | 1.3.1 |
+| NVDA lit « DépartEn cours » dans les pointages du jour (libellé et valeur collés) | Corrigé et revérifié avec NVDA | 1.3.1 |
 | Page Bas sans effet au premier chargement, tant que le focus n'est pas dans la page | **Restant** : lié à la structure du layout | Confort au clavier |
 
 ## Vérification sur l'application réelle
@@ -61,14 +63,14 @@ Après les corrections, 25 points ont été contrôlés au clavier dans Chrome, 
 
 Réserve : le focus sur « Accueil » juste après la connexion n'a pas été observé pendant ce parcours, car la connexion a été faite à la main. Il est couvert par le test automatique.
 
-Le test avec un lecteur d'écran a été fait séparément, à la main, avec NVDA.
+Le test avec un lecteur d'écran a été fait séparément, à la main, avec NVDA : 14 étapes sur 14 réussies, détail dans le [scénario](nvda-test-plan.md).
 
 ## Points restants par ticket
 
 | Ticket | À vérifier |
 |---|---|
-| KAN-40, pages utilisateurs | Aucune branche publiée au moment de l'audit : page à auditer |
-| KAN-68, congés | Aucune branche publiée au moment de l'audit : écrans à auditer |
+| KAN-40, pages utilisateurs | Mergé après l'audit : les 3 pages sont dans l'audit axe et ont leurs tests au clavier. Pas encore passées à NVDA |
+| KAN-68, congés | Mergé après l'audit : la page est dans l'audit axe, ses textes de chargement sont annoncés. Pas encore passée à NVDA |
 | KAN-66, modale accessible | Pas encore développée. Les confirmations actuelles, affichées dans la page, gèrent déjà le focus |
 
 Pour une nouvelle page affichée dans `Layout` ou `AuthLayout`, le focus sur le titre est automatique. Il reste à l'ajouter à la liste `PAGES` de `frontend/e2e/a11y.spec.ts`.
