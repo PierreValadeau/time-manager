@@ -177,6 +177,19 @@ describe('Team list', () => {
     await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue(''));
   });
 
+  it('announces the number of teams found', async () => {
+    renderApp('/equipes');
+    expect(await screen.findByText('2 équipes trouvées')).toHaveAttribute('role', 'status');
+
+    teams = teams.slice(0, 1);
+    await userEvent.type(screen.getByRole('searchbox'), 'log{Enter}');
+    expect(await screen.findByText('1 équipe trouvée')).toHaveAttribute('role', 'status');
+
+    teams = [];
+    await userEvent.type(screen.getByRole('searchbox'), 'xyz{Enter}');
+    expect(await screen.findByText('Aucune équipe trouvée')).toHaveAttribute('role', 'status');
+  });
+
   it('does not claim that a search still running found nothing', async () => {
     const all = teams;
     teams = [];

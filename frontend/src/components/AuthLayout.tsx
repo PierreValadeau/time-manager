@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ClockIcon } from '@phosphor-icons/react';
 import { APP_NAME, usePageTitle } from '../lib/page-title';
+import { useFocusOnNavigation } from '../lib/useFocusOnNavigation';
 import './AuthLayout.css';
 
 const timeFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -19,14 +20,17 @@ type AuthLayoutProps = {
   title?: string;
   intro?: string;
   // Lets the page focus the heading when its form disappears
-  titleRef?: Ref<HTMLHeadingElement>;
+  titleRef?: RefObject<HTMLHeadingElement | null>;
   children: ReactNode;
 };
 
 // Shared frame of the signed-out pages: brand, title, intro and decorative clock
 function AuthLayout({ title, intro, titleRef, children }: AuthLayoutProps) {
-  const routeTitle = usePageTitle();
+  const pageTitle = usePageTitle(title);
   const time = useCurrentTime();
+  const ownTitleRef = useRef<HTMLHeadingElement>(null);
+  const headingRef = titleRef ?? ownTitleRef;
+  useFocusOnNavigation(headingRef);
 
   return (
     <div className="auth-page">
@@ -39,8 +43,8 @@ function AuthLayout({ title, intro, titleRef, children }: AuthLayoutProps) {
         </div>
 
         <div className="auth-intro">
-          <h1 ref={titleRef} tabIndex={-1}>
-            {title ?? routeTitle}
+          <h1 ref={headingRef} tabIndex={-1}>
+            {pageTitle}
           </h1>
           {intro && <p className="text-muted">{intro}</p>}
         </div>

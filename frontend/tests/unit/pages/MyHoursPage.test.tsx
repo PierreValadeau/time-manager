@@ -241,6 +241,15 @@ describe('MyHoursPage', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Semaine dernière' })).toBeChecked());
   });
 
+  it('announces the hours of the chosen period', async () => {
+    periods.push(period('2026-11-10'));
+    renderPage();
+    expect(await screen.findByText('Heures affichées : cette semaine')).toHaveAttribute('role', 'status');
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Semaine dernière' }));
+    expect(await screen.findByText('Heures affichées : semaine dernière')).toHaveAttribute('role', 'status');
+  });
+
   it('reads the period from the URL', async () => {
     renderPage('/mes-heures?periode=last-30-days');
     expect(await screen.findByRole('radio', { name: '30 derniers jours' })).toBeChecked();

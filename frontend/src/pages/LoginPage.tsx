@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
 import { WindowsLogoIcon } from '@phosphor-icons/react';
 import { useAuth } from '../auth/auth-context';
-import { LOGIN_PATH, type LoginLocationState } from '../auth/guards';
+import { LOGIN_PATH, SessionCheckScreen, type LoginLocationState } from '../auth/guards';
 import { microsoftErrorMessage } from '../auth/microsoft-errors';
 import AuthLayout from '../components/AuthLayout';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
@@ -142,13 +142,7 @@ function LoginPage() {
     return <Navigate to={redirectTo} replace />;
   }
 
-  if (auth.status === 'loading') {
-    return (
-      <div className="auth-screen" role="status">
-        Chargement de votre session…
-      </div>
-    );
-  }
+  if (auth.status === 'loading') return <SessionCheckScreen />;
 
   return (
     <AuthLayout intro="Utilisez votre compte Trinity Market. Les comptes sont créés par votre manager.">

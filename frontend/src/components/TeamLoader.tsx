@@ -29,6 +29,11 @@ export default function TeamLoader({ id, children }: { id: string; children: (te
       </div>
     );
   }
-  if (!team.data) return <p className="card text-muted">Chargement de l’équipe…</p>;
+  if (!team.data)
+    return (
+      <p role="status" className="card text-muted">
+        Chargement de l’équipe…
+      </p>
+    );
   return children(team.data);
 }

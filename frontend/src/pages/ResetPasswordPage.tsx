@@ -13,6 +13,8 @@ type FieldErrors = { password?: string; confirmation?: string };
 // What the page shows: the form, a link that no longer works, or the confirmation
 type View = 'form' | 'expired' | 'saved';
 
+const EXPIRED_TITLE = 'Lien invalide ou expiré';
+
 function resetErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 429) {
     return 'Trop de tentatives. Réessayez dans quelques minutes.';
@@ -101,7 +103,7 @@ function ResetPasswordPage() {
 
   return (
     <AuthLayout
-      title={view === 'expired' ? 'Lien invalide ou expiré' : undefined}
+      title={view === 'expired' ? EXPIRED_TITLE : undefined}
       intro={view === 'form' ? 'Choisissez le mot de passe de votre compte Trinity Market.' : undefined}
       titleRef={titleRef}
     >

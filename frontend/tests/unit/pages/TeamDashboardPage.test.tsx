@@ -289,6 +289,39 @@ describe('TeamDashboardPage', () => {
     expect(calls('/summary?').length).toBeGreaterThan(summaryCallsBefore);
   });
 
+  it('focuses the first invalid field, each one with its own error', async () => {
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Corriger la session de Bruno Durand' }));
+    const item = document.getElementById('session-s2')!;
+    const save = within(item).getByRole('button', { name: 'Enregistrer la correction' });
+
+    await userEvent.click(save);
+    expect(within(item).getByLabelText(/Départ/)).toHaveFocus();
+    expect(within(item).getByLabelText(/Départ/)).toHaveAccessibleDescription('Renseignez le départ.');
+    expect(within(item).getByLabelText(/Arrivée/)).not.toHaveAttribute('aria-invalid');
+
+    await userEvent.clear(within(item).getByLabelText(/Arrivée/));
+    await userEvent.type(within(item).getByLabelText(/Départ/), '2026-11-16T17:30');
+    await userEvent.click(save);
+    expect(within(item).getByLabelText(/Arrivée/)).toHaveFocus();
+    expect(within(item).getByLabelText(/Arrivée/)).toHaveAccessibleDescription('Renseignez l’arrivée.');
+    expect(within(item).getByLabelText(/Départ/)).not.toHaveAttribute('aria-invalid');
+
+    await userEvent.type(within(item).getByLabelText(/Arrivée/), '2026-11-16T09:00');
+    await userEvent.click(save);
+    expect(within(item).getByLabelText(/Motif/)).toHaveFocus();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+    await expectNoA11yViolations(screen.getByRole('main'));
+  });
+
+  it('announces the indicators of the chosen period', async () => {
+    renderPage();
+    expect(await screen.findByText('Indicateurs affichés : 30 derniers jours')).toHaveAttribute('role', 'status');
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Semaine dernière' }));
+    expect(await screen.findByText('Indicateurs affichés : semaine dernière')).toHaveAttribute('role', 'status');
+  });
+
   it('checks the times and the reason before sending', async () => {
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Corriger la session de Bruno Durand' }));

@@ -21,6 +21,7 @@ import {
   isPeriodPreset,
   lastDays,
   parseDay,
+  presetLabel,
   rangeFor,
   type PeriodPreset,
 } from '../lib/periods';
@@ -96,17 +97,32 @@ function Kpi({ label, value, empty }: { label: string; value: string; empty?: st
   );
 }
 
-function Indicators({ teamId, from, to }: { teamId: string; from: string; to: string }) {
+function Indicators({
+  teamId,
+  from,
+  to,
+  preset,
+}: {
+  teamId: string;
+  from: string;
+  to: string;
+  preset: PeriodPreset;
+}) {
   const titleId = useId();
   const summary = useTeamSummary(teamId, from, to);
   const report = useTeamReport(teamId, from, to);
 
   const hasData = Boolean(summary.data && report.data);
   const isError = summary.isError || report.isError;
+  const isUpToDate = hasData && !isError && !summary.isPlaceholderData && !report.isPlaceholderData;
 
   let content;
   if (!summary.data || !report.data) {
-    content = !isError && <p className="card text-muted">Chargement des indicateurs…</p>;
+    content = !isError && (
+      <p role="status" className="card text-muted">
+        Chargement des indicateurs…
+      </p>
+    );
   } else {
     const { punctualityRate, overtimeMinutes } = report.data.kpis;
     content = (
@@ -144,6 +160,10 @@ function Indicators({ teamId, from, to }: { teamId: string; from: string; to: st
   return (
     <section aria-labelledby={titleId} className="team-section">
       <h2 id={titleId}>Indicateurs</h2>
+      {/* Emptied while a new period loads, so its arrival is announced (WCAG 4.1.3) */}
+      <p role="status" className="visually-hidden">
+        {isUpToDate && `Indicateurs affichés : ${presetLabel(preset)}`}
+      </p>
       {isError && (
         <div className="card">
           <LoadError
@@ -283,7 +303,10 @@ function CorrectionForm({
   const [withoutBreak, setWithoutBreak] = useState(session.breakSkipped);
   const breakCheckboxId = useId();
   const breakHintId = useId();
-  const [errors, setErrors] = useState<{ clockOut?: string; reason?: string }>({});
+  const [errors, setErrors] = useState<{ clockIn?: string; clockOut?: string; reason?: string }>({});
+  const clockInRef = useRef<HTMLInputElement>(null);
+  const clockOutRef = useRef<HTMLInputElement>(null);
+  const reasonRef = useRef<HTMLInputElement>(null);
   const max = toLocalInput(new Date().toISOString());
 
   const handleSubmit = (event: FormEvent) => {
@@ -296,14 +319,20 @@ function CorrectionForm({
         clockIn: editedInstant(clockIn, session.clockIn),
         clockOut: editedInstant(clockOut, session.clockOut),
       };
-    if (!times) next.clockOut = 'Renseignez l’arrivée et le départ.';
-    else if (Date.parse(times.clockOut) <= Date.parse(times.clockIn))
+    if (!clockIn) next.clockIn = 'Renseignez l’arrivée.';
+    if (!clockOut) next.clockOut = 'Renseignez le départ.';
+    if (times && Date.parse(times.clockOut) <= Date.parse(times.clockIn))
       next.clockOut = 'Le départ doit être après l’arrivée.';
-    else if (Date.parse(times.clockOut) > Date.now())
+    else if (times && Date.parse(times.clockOut) > Date.now())
       next.clockOut = 'Le départ ne peut pas être dans le futur.';
     if (!reason.trim()) next.reason = 'Indiquez le motif de la correction.';
     setErrors(next);
-    if (!times || next.clockOut || next.reason) return;
+    // Focus the first invalid field so its error is read out (WCAG 3.3.1)
+    if (next.clockIn) clockInRef.current?.focus();
+    else if (next.clockOut) clockOutRef.current?.focus();
+    else if (next.reason) reasonRef.current?.focus();
+    // Any error stops it, so a future rule on a field cannot be forgotten here
+    if (!times || Object.keys(next).length > 0) return;
     onSubmit(session, {
       ...times,
       reason,
@@ -317,14 +346,17 @@ function CorrectionForm({
       <RequiredFieldsNote />
       <div className="team-correction-times">
         <TextField
+          ref={clockInRef}
           label="Arrivée"
           type="datetime-local"
           required
           max={max}
           value={clockIn}
+          error={errors.clockIn}
           onChange={event => setClockIn(event.target.value)}
         />
         <TextField
+          ref={clockOutRef}
           label="Départ"
           type="datetime-local"
           required
@@ -355,6 +387,7 @@ function CorrectionForm({
         </div>
       )}
       <TextField
+        ref={reasonRef}
         label="Motif"
         hint="Enregistré avec la session."
         required
@@ -454,7 +487,11 @@ function SessionsToCorrect({
 
   let content;
   if (!page || !sessions) {
-    content = !isError && <p className="text-muted">Chargement des sessions…</p>;
+    content = !isError && (
+      <p role="status" className="text-muted">
+        Chargement des sessions…
+      </p>
+    );
   } else if (sessions.length === 0) {
     content = (
       <p className="text-muted">
@@ -547,7 +584,12 @@ function TeamDashboard({
   return (
     <>
       <AnomalyBanner page={anomalies.data} onOpen={openSession} />
-      <Indicators teamId={teamId} from={range.from} to={range.to} />
+      <Indicators
+        teamId={teamId}
+        from={range.from}
+        to={range.to}
+        preset={preset}
+      />
       <SessionsToCorrect
         page={anomalies.data}
         isError={anomalies.isError}
@@ -589,7 +631,12 @@ function TeamDashboardPage() {
   const periodParam = searchParams.get(PERIOD_PARAM);
   const preset = isPeriodPreset(periodParam) ? periodParam : DEFAULT_TEAM_PERIOD;
 
-  if (teams.isPending) return <p className="card text-muted">Chargement de vos équipes…</p>;
+  if (teams.isPending)
+    return (
+      <p role="status" className="card text-muted">
+        Chargement de vos équipes…
+      </p>
+    );
   const loadError = teams.isError && (
     <div className="card">
       <LoadError

@@ -129,7 +129,11 @@ function DayHistory({ day }: { day: string }) {
 
   let content;
   if (isPending) {
-    content = <p className="text-muted">Chargement des pointages…</p>;
+    content = (
+      <p role="status" className="text-muted">
+        Chargement des pointages…
+      </p>
+    );
   } else if (isError) {
     content = <p className="text-muted">Impossible de charger les pointages du jour.</p>;
   } else if (sessions.length === 0) {
@@ -143,6 +147,8 @@ function DayHistory({ day }: { day: string }) {
             <li key={key} className="day-event">
               <EventIcon size={18} aria-hidden="true" className="day-event-icon" />
               <span className="day-event-label">{label}</span>
+              {/* Without it NVDA reads "DépartEn cours": flex items get no space between them */}
+              <span className="visually-hidden"> : </span>
               {time ? (
                 <time className="day-event-time" dateTime={time}>
                   {formatTime(time)}
@@ -231,7 +237,11 @@ function ClockScreen({ firstName }: { firstName: string }) {
 
   let action;
   if (current.isPending) {
-    action = <p className="text-muted">Chargement de votre pointage…</p>;
+    action = (
+      <p role="status" className="text-muted">
+        Chargement de votre pointage…
+      </p>
+    );
   } else if (current.isError) {
     action = (
       <Button variant="secondary" block onClick={() => current.refetch()}>

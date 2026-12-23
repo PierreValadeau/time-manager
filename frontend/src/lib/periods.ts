@@ -11,6 +11,11 @@ export const PERIOD_PRESETS: readonly { value: PeriodPreset; label: string }[] =
 
 export const DEFAULT_PERIOD: PeriodPreset = 'this-week';
 
+// Lower case, to read inside a sentence ("Heures affichées : cette semaine")
+export function presetLabel(preset: PeriodPreset): string {
+  return PERIOD_PRESETS.find(p => p.value === preset)!.label.toLowerCase();
+}
+
 export const ANOMALY_LOOKBACK_DAYS = 90;
 
 // The backend groups days in APP_TIMEZONE, whatever the browser zone

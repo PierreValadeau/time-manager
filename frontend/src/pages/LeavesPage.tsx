@@ -173,7 +173,11 @@ function MyLeaves({ today }: { today: string }) {
       {leaves.isError && (
         <LoadError message="Impossible de charger vos congés." onRetry={() => void leaves.refetch()} />
       )}
-      {leaves.isPending && <p className="text-muted">Chargement de vos congés…</p>}
+      {leaves.isPending && (
+        <p role="status" className="text-muted">
+          Chargement de vos congés…
+        </p>
+      )}
       {leaves.data && (
         <div className="leave-list" aria-busy={leaves.isPlaceholderData}>
           <Table
@@ -275,7 +279,11 @@ function ManagedLeaves({ userId }: { userId: string }) {
       {leaves.isError && (
         <LoadError message="Impossible de charger les congés à valider." onRetry={() => void leaves.refetch()} />
       )}
-      {leaves.isPending && <p className="text-muted">Chargement des congés…</p>}
+      {leaves.isPending && (
+        <p role="status" className="text-muted">
+          Chargement des congés…
+        </p>
+      )}
       {leaves.data && (
         <div className="leave-list" aria-busy={leaves.isPlaceholderData}>
           <Table
