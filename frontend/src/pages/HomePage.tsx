@@ -1,9 +1,15 @@
-import { useId, useRef, useState } from 'react';
 import { SignInIcon, SignOutIcon, WarningCircleIcon } from '@phosphor-icons/react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useCurrentUser } from '../auth/auth-context';
 import { Alert, Button, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { useCurrentSession, useDaySessions, useToggleClock, type Session } from '../lib/clocks';
+import {
+  useCurrentSession,
+  useDaySessions,
+  useToggleClock,
+  type Session,
+  type ToggleBody,
+} from '../lib/clocks';
 import { formatDay, formatDuration, formatTime, localDay, useNow } from '../lib/time';
 import './HomePage.css';
 
@@ -14,18 +20,40 @@ function greeting(now: Date): string {
   return 'Bonsoir';
 }
 
+const AUTO_BREAK_THRESHOLD_MINUTES = 6 * 60;
+
+// Same rule as the summary of the backend: a finished day over 6 h clocked in one go,
+// unless the employee answered they worked without a break
+function autoBreakMinutes(sessions: Session[]): number {
+  const [session] = sessions;
+  const applies =
+    sessions.length === 1 &&
+    !session.breakSkipped &&
+    (session.workedMinutes ?? 0) > AUTO_BREAK_THRESHOLD_MINUTES;
+  return applies ? session.breakMinutes : 0;
+}
+
+// Clocking out after more than 6 h in one go: only the employee knows whether they took their break
+function asksForBreak(open: Session, daySessions: Session[], now: Date): boolean {
+  const minutes = Math.floor((now.getTime() - new Date(open.clockIn).getTime()) / 60_000);
+  const onlySession = daySessions.length === 1 && daySessions[0].id === open.id;
+  return open.breakMinutes > 0 && onlySession && minutes > AUTO_BREAK_THRESHOLD_MINUTES;
+}
+
 // Minutes worked over the day: closed sessions plus the running one; a forgotten clock-out counts for nothing
 function workedMinutes(sessions: Session[], now: Date): number {
   return sessions.reduce((total, session) => {
     if (session.status === 'closed') return total + (session.workedMinutes ?? 0);
-    if (session.status === 'open') return total + (now.getTime() - new Date(session.clockIn).getTime()) / 60_000;
+    if (session.status === 'open')
+      return total + (now.getTime() - new Date(session.clockIn).getTime()) / 60_000;
     return total;
-  }, 0);
+  }, -autoBreakMinutes(sessions));
 }
 
 function clockErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 409) return 'Un autre pointage était en cours. Votre statut a été actualisé, réessayez si besoin.';
+    if (error.status === 409)
+      return 'Un autre pointage était en cours. Votre statut a été actualisé, réessayez si besoin.';
     if (error.status === 403) return 'Votre compte ne permet pas de pointer.';
     if (error.status === 429) return 'Trop de requêtes. Réessayez dans quelques instants.';
   }
@@ -33,10 +61,16 @@ function clockErrorMessage(error: unknown): string {
 }
 
 // Uses the server time, never the client one
-function confirmationMessage(session: Session): string {
-  return session.clockOut
-    ? `Départ enregistré à ${formatTime(session.clockOut)}`
-    : `Arrivée enregistrée à ${formatTime(session.clockIn)}`;
+function confirmationMessage(session: Session, body: ToggleBody | void): string {
+  if (!session.clockOut) return `Arrivée enregistrée à ${formatTime(session.clockIn)}`;
+  const departure = `Départ enregistré à ${formatTime(session.clockOut)}`;
+  // Built from what the server stored, not from the answer sent
+  const longDay =
+    (session.workedMinutes ?? 0) > AUTO_BREAK_THRESHOLD_MINUTES && session.breakMinutes > 0;
+  if (!body || !longDay) return departure;
+  return session.breakSkipped
+    ? `${departure}, journée sans pause`
+    : `${departure}, pause de ${formatDuration(session.breakMinutes)} déduite`;
 }
 
 type DayEvent = {
@@ -50,14 +84,40 @@ type DayEvent = {
 
 function dayEvents(sessions: Session[]): DayEvent[] {
   return sessions.flatMap((session): DayEvent[] => {
-    const arrival: DayEvent = { key: `${session.id}-in`, kind: 'in', label: 'Arrivée', time: session.clockIn };
+    const arrival: DayEvent = {
+      key: `${session.id}-in`,
+      kind: 'in',
+      label: 'Arrivée',
+      time: session.clockIn,
+    };
     if (session.status === 'anomaly') {
-      return [arrival, { key: `${session.id}-out`, kind: 'missing', label: 'Départ non pointé', time: null, placeholder: 'À corriger' }];
+      return [
+        arrival,
+        {
+          key: `${session.id}-out`,
+          kind: 'missing',
+          label: 'Départ non pointé',
+          time: null,
+          placeholder: 'À corriger',
+        },
+      ];
     }
     if (!session.clockOut) {
-      return [arrival, { key: `${session.id}-out`, kind: 'out', label: 'Départ', time: null, placeholder: 'En cours' }];
+      return [
+        arrival,
+        {
+          key: `${session.id}-out`,
+          kind: 'out',
+          label: 'Départ',
+          time: null,
+          placeholder: 'En cours',
+        },
+      ];
     }
-    return [arrival, { key: `${session.id}-out`, kind: 'out', label: 'Départ', time: session.clockOut }];
+    return [
+      arrival,
+      { key: `${session.id}-out`, kind: 'out', label: 'Départ', time: session.clockOut },
+    ];
   });
 }
 
@@ -111,6 +171,7 @@ function DayHistory({ day }: { day: string }) {
 
 function ClockScreen({ firstName }: { firstName: string }) {
   const titleId = useId();
+  const questionId = useId();
   const now = useNow();
   const day = localDay(now);
   const current = useCurrentSession();
@@ -118,6 +179,9 @@ function ClockScreen({ firstName }: { firstName: string }) {
   const toggle = useToggleClock();
   const showToast = useToast();
   const [error, setError] = useState('');
+  const [asking, setAsking] = useState(false);
+  const clockButtonRef = useRef<HTMLButtonElement>(null);
+  const questionRef = useRef<HTMLDivElement>(null);
   // POST /clocks is a toggle: a second click before the answer would clock in then out right away.
   // A ref, because the mutation state only re-renders after the second click may already be handled
   const inFlight = useRef(false);
@@ -126,7 +190,15 @@ function ClockScreen({ firstName }: { firstName: string }) {
   const openSession = session?.status === 'open' ? session : null;
   const onDuty = openSession !== null;
   const forgotten = session?.status === 'anomaly' ? session : null;
-  const lastClockOut = todaySessions.findLast((s) => s.status === 'closed')?.clockOut;
+  // A session started before midnight belongs to the day of its clock-in
+  const sessionDay = openSession ? localDay(new Date(openSession.clockIn)) : day;
+  const { data: sessionDaySessions = [], isPending: dayPending } = useDaySessions(sessionDay);
+
+  useEffect(() => {
+    if (asking) questionRef.current?.focus();
+  }, [asking]);
+  const autoBreak = autoBreakMinutes(todaySessions);
+  const lastClockOut = todaySessions.findLast(s => s.status === 'closed')?.clockOut;
 
   const statusText = openSession
     ? `En poste depuis ${formatTime(openSession.clockIn)}`
@@ -134,17 +206,31 @@ function ClockScreen({ firstName }: { firstName: string }) {
       ? `Hors poste · dernier départ ${formatTime(lastClockOut)}`
       : 'Pas encore pointé';
 
-  const handleToggle = async () => {
+  const sendToggle = async (body: ToggleBody | void) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setError('');
     try {
-      showToast(confirmationMessage(await toggle.mutateAsync()));
+      showToast(confirmationMessage(await toggle.mutateAsync(body), body));
     } catch (err) {
       setError(clockErrorMessage(err));
     } finally {
       inFlight.current = false;
+      if (body) {
+        setAsking(false);
+        requestAnimationFrame(() => clockButtonRef.current?.focus());
+      }
     }
+  };
+
+  const handleToggle = () => {
+    if (openSession && asksForBreak(openSession, sessionDaySessions, new Date())) setAsking(true);
+    else void sendToggle();
+  };
+
+  const cancelQuestion = () => {
+    setAsking(false);
+    requestAnimationFrame(() => clockButtonRef.current?.focus());
   };
 
   let action;
@@ -160,10 +246,45 @@ function ClockScreen({ firstName }: { firstName: string }) {
         Réessayer
       </Button>
     );
+  } else if (asking && openSession) {
+    action = (
+      <div
+        ref={questionRef}
+        role="group"
+        aria-labelledby={questionId}
+        tabIndex={-1}
+        className="break-question"
+      >
+        <p id={questionId}>
+          Vous n’avez pas pointé de pause. Avez-vous pris votre pause de{' '}
+          {formatDuration(openSession.breakMinutes)} ?
+        </p>
+        <Button block loading={toggle.isPending} onClick={() => sendToggle({ breakTaken: true })}>
+          Oui, la déduire
+        </Button>
+        <Button
+          block
+          variant="secondary"
+          loading={toggle.isPending}
+          onClick={() => sendToggle({ breakTaken: false })}
+        >
+          Non, j’ai travaillé sans pause
+        </Button>
+        <Button block variant="ghost" loading={toggle.isPending} onClick={cancelQuestion}>
+          Annuler
+        </Button>
+      </div>
+    );
   } else {
     const ActionIcon = onDuty ? SignOutIcon : SignInIcon;
     action = (
-      <Button block className="clock-button" loading={toggle.isPending} onClick={handleToggle}>
+      <Button
+        ref={clockButtonRef}
+        block
+        className="clock-button"
+        loading={toggle.isPending || (onDuty && dayPending)}
+        onClick={handleToggle}
+      >
         <ActionIcon size={20} aria-hidden="true" />
         {onDuty ? 'Pointer mon départ' : 'Pointer mon arrivée'}
       </Button>
@@ -172,7 +293,10 @@ function ClockScreen({ firstName }: { firstName: string }) {
 
   return (
     <div className="home-grid">
-      <section className={onDuty ? 'clock-hero is-on-duty' : 'clock-hero'} aria-labelledby={titleId}>
+      <section
+        className={onDuty ? 'clock-hero is-on-duty' : 'clock-hero'}
+        aria-labelledby={titleId}
+      >
         <h2 id={titleId} className="visually-hidden">
           Pointage
         </h2>
@@ -188,7 +312,9 @@ function ClockScreen({ firstName }: { firstName: string }) {
             </time>
           </p>
           <p className="text-muted">
-            {greeting(now)}, {firstName} — {formatDuration(workedMinutes(todaySessions, now))} travaillées aujourd’hui
+            {greeting(now)}, {firstName} — {formatDuration(workedMinutes(todaySessions, now))}{' '}
+            travaillées aujourd’hui
+            {autoBreak > 0 && ` (pause de ${formatDuration(autoBreak)} déduite)`}
           </p>
         </div>
 
@@ -201,7 +327,9 @@ function ClockScreen({ firstName }: { firstName: string }) {
                 `Votre départ du ${formatDay(forgotten.clockIn)} n’a pas été pointé. Pointez votre arrivée pour démarrer une nouvelle session : votre manager pourra corriger l’ancienne.`}
             </Alert>
             <Alert tone="error">
-              {error || (current.isError && 'Impossible de récupérer votre pointage. Réessayez dans quelques instants.')}
+              {error ||
+                (current.isError &&
+                  'Impossible de récupérer votre pointage. Réessayez dans quelques instants.')}
             </Alert>
           </div>
         </div>
@@ -224,7 +352,11 @@ function AdminWelcome({ firstName }: { firstName: string }) {
 
 function HomePage() {
   const user = useCurrentUser();
-  return user.role === 'admin' ? <AdminWelcome firstName={user.firstName} /> : <ClockScreen firstName={user.firstName} />;
+  return user.role === 'admin' ? (
+    <AdminWelcome firstName={user.firstName} />
+  ) : (
+    <ClockScreen firstName={user.firstName} />
+  );
 }
 
 export default HomePage;

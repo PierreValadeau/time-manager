@@ -5,6 +5,7 @@ import type {
   ClockHistoryQuery,
   ClockSummaryQuery,
   CorrectClockBody,
+  ToggleClockBody,
 } from '../schemas/clock.schema';
 import {
   authorizeClockRead,
@@ -20,8 +21,14 @@ export const toggleClockHandler: RequestHandler = async (req, res) => {
   if (!req.user) {
     throw new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
   }
-  // The body is ignored: the time is the server's, never the client's
-  const { action, session } = await toggleClock(req.user.id, new Date(), anomalyThresholdHours());
+  // The time is the server's, never the client's; only the break answer is read
+  const body = req.body as ToggleClockBody;
+  const { action, session } = await toggleClock(
+    req.user.id,
+    new Date(),
+    anomalyThresholdHours(),
+    body?.breakTaken
+  );
   res.status(action === 'clockIn' ? 201 : 200).json(session);
 };
 

@@ -33,7 +33,13 @@ describe('NAV_ITEMS', () => {
     expect(paths(navItemsFor('employee'))).not.toContain('/equipe');
   });
 
-  it.each(['employee', 'manager', 'admin'] as const)('shows "Équipes" to a %s', (role) => {
-    expect(paths(navItemsFor(role))).toContain('/equipes');
+  it('shows "Utilisateurs" to the manager and the admin, not to an employee', () => {
+    expect(paths(navItemsFor('manager'))).toContain('/utilisateurs');
+    expect(paths(navItemsFor('admin'))).toContain('/utilisateurs');
+    expect(paths(navItemsFor('employee'))).not.toContain('/utilisateurs');
+  });
+
+  it.each(['employee', 'manager', 'admin'] as const)('shows "Équipes" and "Congés" to a %s', (role) => {
+    expect(paths(navItemsFor(role))).toEqual(expect.arrayContaining(['/equipes', '/conges']));
   });
 });

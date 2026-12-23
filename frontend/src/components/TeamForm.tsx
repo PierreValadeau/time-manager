@@ -3,12 +3,14 @@ import { Link, useNavigate } from 'react-router';
 import { useCurrentUser } from '../auth/auth-context';
 import { ApiError } from '../lib/api';
 import { fullName, type Person } from '../lib/team';
+import { formatDuration } from '../lib/time';
 import { errorMessage, useManagers, useSaveTeam, type Team } from '../lib/team-management';
 import { useServerValue } from '../lib/useServerValue';
 import { Alert, Button, Field, RequiredFieldsNote, SelectField, TextField, useToast } from './ui';
 
 const MAX_NAME_LENGTH = 100;
 const MAX_DESCRIPTION_LENGTH = 500;
+const BREAK_CHOICES = [30, 45, 60, 75, 90, 120];
 
 type FormErrors = { name?: string; description?: string; managerId?: string };
 
@@ -37,6 +39,7 @@ export default function TeamForm({ team }: { team?: Team }) {
   const [name, setName] = useServerValue(team?.name ?? '');
   const [description, setDescription] = useServerValue(team?.description ?? '');
   const [managerId, setManagerId] = useServerValue(currentManager?.id ?? '');
+  const [breakMinutes, setBreakMinutes] = useServerValue(String(team?.breakMinutes ?? ''));
   const [errors, setErrors] = useState<FormErrors>({});
   const nameRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -65,7 +68,12 @@ export default function TeamForm({ team }: { team?: Team }) {
     });
     if (invalid) return;
     save.mutate(
-      { name: name.trim(), description: description.trim() || null, managerId },
+      {
+        name: name.trim(),
+        description: description.trim() || null,
+        managerId,
+        breakMinutes: breakMinutes ? Number(breakMinutes) : null,
+      },
       {
         // Not called once the user has left the page
         onSuccess: saved => navigate(`/equipes/${saved.id}`, { replace: true }),
@@ -80,6 +88,13 @@ export default function TeamForm({ team }: { team?: Team }) {
     people.unshift(currentManager);
   const options = people.map(person => ({ value: person.id, label: fullName(person) }));
   if (!currentManager) options.unshift({ value: '', label: 'Choisir un manager' });
+
+  // The API accepts any duration: one set elsewhere stays selectable
+  const breaks = new Set([...BREAK_CHOICES, ...(breakMinutes ? [Number(breakMinutes)] : [])]);
+  const breakOptions = [
+    { value: '', label: 'Aucune déduction' },
+    ...[...breaks].sort((a, b) => a - b).map(n => ({ value: String(n), label: formatDuration(n) })),
+  ];
 
   const givesAway = user.role === 'manager' && managerId !== user.id;
   const hasFieldError = Boolean(errors.name || errors.description || errors.managerId);
@@ -122,6 +137,13 @@ export default function TeamForm({ team }: { team?: Team }) {
         error={errors.managerId}
         value={managerId}
         onChange={event => setManagerId(event.target.value)}
+      />
+      <SelectField
+        label="Pause méridienne"
+        options={breakOptions}
+        hint="Déduite des journées de plus de 6 h sans pause pointée, sans descendre sous 6 h. S’applique à partir de la prochaine arrivée."
+        value={breakMinutes}
+        onChange={event => setBreakMinutes(event.target.value)}
       />
       {managers.isError && (
         <div className="team-error">

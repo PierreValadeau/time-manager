@@ -7,6 +7,8 @@ const session = (clockIn: Date, clockOut: Date | null): TeamSession => ({
   clockIn: clockIn.toISOString(),
   clockOut: clockOut?.toISOString() ?? null,
   workedMinutes: null,
+  breakMinutes: 0,
+  breakSkipped: false,
   status: 'anomaly',
   user: { id: 'u1', firstName: 'Camille', lastName: 'Durand' },
 });

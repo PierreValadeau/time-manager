@@ -40,6 +40,8 @@ const anomaly = (id: string, firstName: string, clockIn: Date, clockOut: Date | 
   clockIn: clockIn.toISOString(),
   clockOut: clockOut?.toISOString() ?? null,
   workedMinutes: null,
+  breakMinutes: 0,
+  breakSkipped: false,
   status: 'anomaly',
   user: person(`user-${firstName}`, firstName, 'Durand'),
 });
@@ -80,8 +82,8 @@ beforeEach(() => {
     averageDailyMinutes: 438,
     averageWeeklyMinutes: null,
     members: [
-      { userId: 'user-Bruno', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110 },
-      { userId: 'user-Camille', firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null },
+      { userId: 'user-Bruno', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110, daysWithoutBreak: 2 },
+      { userId: 'user-Camille', firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null, daysWithoutBreak: 0 },
     ],
   };
   report = {
@@ -202,10 +204,10 @@ describe('TeamDashboardPage', () => {
     expect(kpi('Ponctualité')).toHaveTextContent('91,4 %');
     expect(kpi('Heures supplémentaires')).toHaveTextContent('1h15');
     expect(kpi('Moyenne par jour')).toHaveTextContent('7h18');
-    expect(kpi('Moyenne par semaine')).toHaveTextContent('-Aucune semaine complète, terminée et sans session à corriger sur la période.');
+    expect(kpi('Moyenne par semaine')).toHaveTextContent('-Aucune semaine complète, terminée, sans session à corriger, congé ni jour férié sur la période.');
     expect(rows.map(cells)).toEqual([
-      ['Bruno Durand', '7h11', '35h10'],
-      ['Camille Durand', '-', '-'],
+      ['Bruno Durand', '7h11', '35h10', '2'],
+      ['Camille Durand', '-', '-', '0'],
     ]);
     await expectNoA11yViolations(screen.getByRole('main'));
   });
@@ -345,6 +347,21 @@ describe('TeamDashboardPage', () => {
     await userEvent.click(within(item).getByRole('button', { name: 'Enregistrer la correction' }));
 
     expect(within(item).getByLabelText(/Départ/)).toHaveAccessibleDescription('Le départ ne peut pas être dans le futur.');
+  });
+
+  it('sends the break answer only when the team has a break', async () => {
+    anomalies = [{ ...anomalies[0], breakMinutes: 60 }, anomalies[1]];
+    renderPage();
+    const item = await fillCorrection();
+    const box = within(item).getByRole('checkbox', { name: /sans pause : ne pas déduire la pause de 1h00/ });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await submit(item);
+    await waitFor(() => expect(putBody()).toMatchObject({ breakTaken: false }));
+
+    putResponse = () => apiError(500, 'INTERNAL_ERROR');
+    await userEvent.click(await screen.findByRole('button', { name: 'Corriger la session de Camille Durand' }));
+    expect(within(document.getElementById('session-s1')!).queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
   it('shows the API message when the correction overlaps another session', async () => {

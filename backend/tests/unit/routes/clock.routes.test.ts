@@ -11,6 +11,7 @@ vi.mock('../../../src/lib/prisma', () => {
   const client = {
     clock: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn(), create: vi.fn() },
     teamMember: { findFirst: vi.fn() },
+    team: { aggregate: vi.fn().mockResolvedValue({ _min: { breakMinutes: null } }) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
   };
@@ -142,7 +143,7 @@ describe('POST /api/v1/clocks: toggle', () => {
     const res = await postClock('employee', { clockIn: '2020-01-01T00:00:00Z', userId: 'someone-else' });
 
     expect(res.status).toBe(201);
-    expect(createMock).toHaveBeenCalledWith({ data: { userId: 'employee-id', clockIn: NOW } });
+    expect(createMock).toHaveBeenCalledWith({ data: { userId: 'employee-id', clockIn: NOW, breakMinutes: 0 } });
   });
 
   it('reads the anomaly threshold from ANOMALY_THRESHOLD_HOURS', async () => {
@@ -200,6 +201,30 @@ const putClock = async (caller: Caller, id: string, payload: unknown = correctio
   });
   return { status: res.status, body: await res.json() };
 };
+
+describe('POST /api/v1/clocks: break answer', () => {
+  it('passes the answer to the clock-out', async () => {
+    findFirstMock.mockResolvedValue({
+      id: 'clock-id',
+      userId: 'employee-id',
+      clockIn: new Date(NOW.getTime() - 7 * 3_600_000),
+      clockOut: null,
+      correctedById: null,
+      breakMinutes: 60,
+      breakSkipped: false,
+    });
+    const res = await postClock('employee', { breakTaken: false });
+    expect(res.status).toBe(200);
+    expect(updateManyMock.mock.calls[0][0].data).toEqual({ clockOut: NOW, breakSkipped: true });
+    expect(res.body).toMatchObject({ breakMinutes: 60, breakSkipped: true });
+  });
+
+  it('answers 400 to an answer that is not a boolean, before any lookup', async () => {
+    const res = await postClock('employee', { breakTaken: 'non' });
+    expect(res.status).toBe(400);
+    expect(findFirstMock).not.toHaveBeenCalled();
+  });
+});
 
 describe('PUT /api/v1/clocks/:id', () => {
   beforeEach(async () => {

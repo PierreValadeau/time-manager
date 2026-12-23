@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { useSearchParams } from 'react-router';
 import PeriodPicker from '../components/PeriodPicker';
 import { Alert, BarChart, Button, ProgressMeter, Table, type TableColumn } from '../components/ui';
-import { DAILY_GOAL_MINUTES, WEEKLY_GOAL_MINUTES } from '../lib/goals';
+import { DAILY_GOAL_MINUTES, weeklyGoal } from '../lib/goals';
 import {
   ANOMALY_LOOKBACK_DAYS,
   DEFAULT_PERIOD,
@@ -19,6 +19,7 @@ import {
   type PeriodPreset,
 } from '../lib/periods';
 import {
+  DAY_OFF_LABELS,
   fillDays,
   pauseMinutes,
   useAnomalyCount,
@@ -47,13 +48,17 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
   return `${count} ${count > 1 ? pluralForm : singular}`;
 }
 
+// The line is drawn over every day, days off included
+const goalText = (rows: DayRow[]) =>
+  `${formatDuration(DAILY_GOAL_MINUTES)} par jour${rows.some(row => row.off) ? ', hors congés et jours fériés' : ''}`;
+
 function chartSummary(rows: DayRow[]): string {
   const worked = rows.filter(row => row.sessions > 0);
   const total = worked.reduce((sum, row) => sum + row.workedMinutes, 0);
   const above = worked.filter(row => row.workedMinutes > DAILY_GOAL_MINUTES).length;
   return (
     `Total ${formatDuration(total)} sur ${plural(worked.length, 'jour travaillé', 'jours travaillés')}, ` +
-    `objectif ${formatDuration(DAILY_GOAL_MINUTES)} par jour, ${plural(above, 'jour')} au-dessus.`
+    `objectif ${goalText(rows)}, ${plural(above, 'jour')} au-dessus.`
   );
 }
 
@@ -101,6 +106,8 @@ const COLUMNS: TableColumn<DayRow>[] = [
     header: 'Pause',
     secondary: true,
     render: row => {
+      if (row.breakSkipped) return 'Sans pause';
+      if (row.autoBreakMinutes > 0) return `${formatDuration(row.autoBreakMinutes)} (auto)`;
       const pause = pauseMinutes(row);
       return pause === null ? EMPTY : formatDuration(pause);
     },
@@ -115,9 +122,20 @@ const COLUMNS: TableColumn<DayRow>[] = [
     key: 'status',
     header: 'Statut',
     secondary: true,
-    render: row => (row.status === 'open' ? 'En cours' : EMPTY),
+    render: row => (row.status === 'open' ? 'En cours' : row.off ? DAY_OFF_LABELS[row.off] : EMPTY),
   },
 ];
+
+// Leave or public holiday: hours may still be clocked, but nothing is expected
+function NoGoal({ label, minutes, reason }: { label: string; minutes: number; reason: string }) {
+  return (
+    <div className="progress-meter">
+      <p className="card-kicker">{label}</p>
+      <p className="progress-meter-value">{formatDuration(minutes)}</p>
+      <p className="progress-meter-status">{reason} : pas d’objectif</p>
+    </div>
+  );
+}
 
 function Progress({ today }: { today: string }) {
   const titleId = useId();
@@ -146,23 +164,37 @@ function Progress({ today }: { today: string }) {
     );
   } else {
     const todayMinutes = data.periods.find(period => period.period === today)?.workedMinutes ?? 0;
+    const todayOff = data.daysOff.find(({ day }) => day === today);
+    const weekGoal = weeklyGoal(data.daysOff.length);
     content = (
       <div className="my-hours-progress">
         <div className="card">
-          <ProgressMeter
-            label="Aujourd’hui"
-            value={todayMinutes}
-            goal={DAILY_GOAL_MINUTES}
-            formatValue={formatDuration}
-          />
+          {todayOff ? (
+            <NoGoal
+              label="Aujourd’hui"
+              minutes={todayMinutes}
+              reason={DAY_OFF_LABELS[todayOff.reason]}
+            />
+          ) : (
+            <ProgressMeter
+              label="Aujourd’hui"
+              value={todayMinutes}
+              goal={DAILY_GOAL_MINUTES}
+              formatValue={formatDuration}
+            />
+          )}
         </div>
         <div className="card">
-          <ProgressMeter
-            label="Cette semaine"
-            value={data.totalMinutes}
-            goal={WEEKLY_GOAL_MINUTES}
-            formatValue={formatDuration}
-          />
+          {weekGoal === 0 ? (
+            <NoGoal label="Cette semaine" minutes={data.totalMinutes} reason="Semaine non travaillée" />
+          ) : (
+            <ProgressMeter
+              label="Cette semaine"
+              value={data.totalMinutes}
+              goal={weekGoal}
+              formatValue={formatDuration}
+            />
+          )}
         </div>
       </div>
     );
@@ -208,7 +240,7 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
         </Button>
       </div>
     );
-  } else if (data && data.periods.length > 0) {
+  } else if (data && (data.periods.length > 0 || data.daysOff.length > 0)) {
     const days = daysBetween(data.from, data.to);
     const rows = fillDays(data, days);
     const label = periodLabel(preset, data, now);
@@ -224,7 +256,11 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
               value: row.workedMinutes,
             }))}
             target={DAILY_GOAL_MINUTES}
-            targetLabel={`Objectif ${formatDuration(DAILY_GOAL_MINUTES)}`}
+            targetLabel={
+              rows.some(row => row.off)
+                ? `Objectif ${goalText(rows)}`
+                : `Objectif ${formatDuration(DAILY_GOAL_MINUTES)}`
+            }
             formatValue={formatDuration}
             summary={chartSummary(rows)}
           />
@@ -239,6 +275,12 @@ function PeriodDetail({ preset, today }: { preset: PeriodPreset; today: string }
             rows={rows.filter(row => row.day <= today)}
             getRowKey={row => row.day}
           />
+          {rows.some(row => row.autoBreakMinutes > 0) && (
+            <p className="field-hint">
+              Journée de plus de 6 h sans pause pointée : la pause de votre équipe est déduite,
+              sauf si vous avez déclaré ne pas l’avoir prise.
+            </p>
+          )}
         </section>
       </div>
     );

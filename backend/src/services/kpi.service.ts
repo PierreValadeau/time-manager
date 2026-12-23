@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { isPublicHoliday } from '../lib/holidays';
 import { periodKey, sessionStatus, summarizeSessions, type ClockSession } from './hours.service';
 
 export type PunctualityOptions = {
@@ -32,8 +33,10 @@ export type PeriodOptions = {
 };
 
 // createdAt: weeks starting before the local day of account creation are not counted
+// leaveDays: approved leave, as local days (YYYY-MM-DD)
 export type WeekOptions = PeriodOptions & {
   createdAt?: Date;
+  leaveDays?: ReadonlySet<string>;
 };
 
 export type OvertimeOptions = WeekOptions & {
@@ -48,7 +51,7 @@ export type WeekOvertime = {
 
 export type SkippedWeek = {
   week: string;
-  reason: 'open' | 'anomaly';
+  reason: 'open' | 'anomaly' | 'leave';
 };
 
 export type Overtime = {
@@ -119,6 +122,20 @@ export function completeWeeks(
   return weeks;
 }
 
+// Monday to Friday: the weekly reference is spread over these days
+export const WORKDAYS_PER_WEEK = 5;
+
+// Workdays of an ISO week on approved leave or public holiday; a weekend day changes nothing
+export function weekDaysOff(
+  week: string,
+  timezone: string,
+  leaveDays: ReadonlySet<string> = new Set()
+): number {
+  const monday = DateTime.fromJSDate(weekStart(week, timezone), { zone: timezone });
+  return Array.from({ length: WORKDAYS_PER_WEEK }, (_, i) => monday.plus({ days: i }).toISODate()!)
+    .filter(day => leaveDays.has(day) || isPublicHoliday(day)).length;
+}
+
 export type WeekTotal = {
   week: string;
   workedMinutes: number;
@@ -130,7 +147,7 @@ export function finishedWeekTotals(
   sessions: ClockSession[],
   options: WeekOptions
 ): { weeks: WeekTotal[]; skipped: SkippedWeek[] } {
-  const { from, to, timezone, now, anomalyThresholdHours, createdAt } = options;
+  const { from, to, timezone, now, anomalyThresholdHours, createdAt, leaveDays } = options;
   const createdDay =
     createdAt && DateTime.fromJSDate(createdAt, { zone: timezone }).startOf('day').toJSDate();
   const weeks = completeWeeks(from, to, timezone, now).filter(
@@ -153,6 +170,12 @@ export function finishedWeekTotals(
   const skipped: SkippedWeek[] = [];
   for (const week of weeks) {
     const period = byWeek.get(week);
+    // Hours clocked during a week off still count: its reference is then 0
+    const clocked = period !== undefined || anomalyWeeks.has(week);
+    if (!clocked && weekDaysOff(week, timezone, leaveDays) === WORKDAYS_PER_WEEK) {
+      skipped.push({ week, reason: 'leave' });
+      continue;
+    }
     if (anomalyWeeks.has(week)) {
       skipped.push({ week, reason: 'anomaly' });
       continue;
@@ -170,11 +193,13 @@ export function finishedWeekTotals(
 export function computeOvertime(sessions: ClockSession[], options: OvertimeOptions): Overtime {
   const { weeklyReferenceMinutes, ...weekOptions } = options;
   const { weeks, skipped } = finishedWeekTotals(sessions, weekOptions);
-  const counted = weeks.map(({ week, workedMinutes }) => ({
-    week,
-    workedMinutes,
-    overtimeMinutes: Math.max(0, workedMinutes - weeklyReferenceMinutes),
-  }));
+  const { timezone, leaveDays } = options;
+  const counted = weeks.map(({ week, workedMinutes }) => {
+    // 35 h with one day off (leave or public holiday) gives a reference of 28 h
+    const workdays = WORKDAYS_PER_WEEK - weekDaysOff(week, timezone, leaveDays);
+    const reference = Math.round((weeklyReferenceMinutes * workdays) / WORKDAYS_PER_WEEK);
+    return { week, workedMinutes, overtimeMinutes: Math.max(0, workedMinutes - reference) };
+  });
 
   return {
     overtimeMinutes: counted.length ? counted.reduce((sum, w) => sum + w.overtimeMinutes, 0) : null,
@@ -186,6 +211,7 @@ export function computeOvertime(sessions: ClockSession[], options: OvertimeOptio
 export type DayTotal = {
   day: string;
   workedMinutes: number;
+  breakSkipped: boolean;
 };
 
 // Worked days of [from, to] that are over: today and a day with an open session are partial.
@@ -208,7 +234,7 @@ export function finishedDayTotals(sessions: ClockSession[], options: PeriodOptio
   return summary.periods
     .filter(p => p.status !== 'open' && !anomalyDays.has(p.period))
     .filter(p => p.period < today && p.period >= from && p.period <= to)
-    .map(p => ({ day: p.period, workedMinutes: p.workedMinutes }));
+    .map(p => ({ day: p.period, workedMinutes: p.workedMinutes, breakSkipped: p.breakSkipped }));
 }
 
 // Local Monday 00:00 of an ISO week label (2026-W41)
@@ -228,6 +254,7 @@ export type TeamMemberSessions = {
   lastName: string;
   sessions: ClockSession[];
   createdAt?: Date;
+  leaveDays?: ReadonlySet<string>;
 };
 
 export type MemberAverages = {
@@ -236,6 +263,8 @@ export type MemberAverages = {
   lastName: string;
   averageDailyMinutes: number | null;
   averageWeeklyMinutes: number | null;
+  // Finished days over 6 h declared without break, for the manager to check
+  daysWithoutBreak: number;
 };
 
 export type TeamAverages = {
@@ -251,10 +280,15 @@ export function computeTeamAverages(
 ): TeamAverages {
   const totals = { dayMinutes: 0, days: 0, weekMinutes: 0, weeks: 0 };
 
-  const result = members.map(({ userId, firstName, lastName, sessions, createdAt }) => {
+  const result = members.map(({ userId, firstName, lastName, sessions, createdAt, leaveDays }) => {
     const days = finishedDayTotals(sessions, options);
     // No worked day in the period (leave, new hire): no weekly average rather than 0
-    const weeks = days.length ? finishedWeekTotals(sessions, { ...options, createdAt }).weeks : [];
+    // A week with a day off is not a typical week: it would lower the average
+    const weeks = days.length
+      ? finishedWeekTotals(sessions, { ...options, createdAt, leaveDays }).weeks.filter(
+          ({ week }) => weekDaysOff(week, options.timezone, leaveDays) === 0
+        )
+      : [];
     const dayMinutes = days.reduce((sum, d) => sum + d.workedMinutes, 0);
     const weekMinutes = weeks.reduce((sum, w) => sum + w.workedMinutes, 0);
 
@@ -269,6 +303,7 @@ export function computeTeamAverages(
       lastName,
       averageDailyMinutes: averageMinutes(dayMinutes, days.length),
       averageWeeklyMinutes: averageMinutes(weekMinutes, weeks.length),
+      daysWithoutBreak: days.filter(d => d.breakSkipped).length,
     };
   });
 
@@ -297,6 +332,7 @@ export type ReportEmployee = {
   userId: string;
   createdAt: Date;
   sessions: ClockSession[];
+  leaveDays?: ReadonlySet<string>;
 };
 
 export type ReportTeam = {
@@ -328,11 +364,11 @@ export function computeReport(
   options: ReportOptions
 ): KpiReport {
   const kpis = new Map(
-    employees.map(({ userId, createdAt, sessions }) => [
+    employees.map(({ userId, createdAt, sessions, leaveDays }) => [
       userId,
       {
         ...computePunctuality(sessions, options),
-        overtimeMinutes: computeOvertime(sessions, { ...options, createdAt }).overtimeMinutes,
+        overtimeMinutes: computeOvertime(sessions, { ...options, createdAt, leaveDays }).overtimeMinutes,
       },
     ])
   );

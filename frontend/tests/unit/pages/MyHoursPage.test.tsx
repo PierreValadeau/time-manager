@@ -10,7 +10,7 @@ import Layout from '../../../src/components/Layout';
 import type { RouteHandle } from '../../../src/lib/page-title';
 import { MY_CLOCKS_KEY } from '../../../src/lib/clocks';
 import { queryClient } from '../../../src/lib/queryClient';
-import type { HoursSummary, PeriodSummary } from '../../../src/lib/summary';
+import type { DayOff, HoursSummary, PeriodSummary } from '../../../src/lib/summary';
 import MyHoursPage from '../../../src/pages/MyHoursPage';
 import { expectNoA11yViolations } from '../components/ui/axe';
 
@@ -29,6 +29,8 @@ const at = (day: string, hours: number, minutes: number) => {
 const period = (day: string, overrides: Partial<PeriodSummary> = {}): PeriodSummary => ({
   period: day,
   workedMinutes: 374,
+  autoBreakMinutes: 0,
+  breakSkipped: false,
   firstClockIn: at(day, 8, 47),
   lastClockOut: at(day, 16, 0),
   sessions: 2,
@@ -42,6 +44,7 @@ const NOW = new Date(2026, 10, 18, 15, 0);
 let role: Role;
 let periods: PeriodSummary[];
 let anomalies: number;
+let daysOff: DayOff[];
 let summaryResponse: (from: string, to: string) => Response | Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -61,6 +64,7 @@ beforeEach(() => {
   );
   role = 'employee';
   anomalies = 0;
+  daysOff = [];
   periods = [
     period('2026-11-16'),
     period('2026-11-17', { workedMinutes: 465, sessions: 1, firstClockIn: at('2026-11-17', 8, 30), lastClockOut: at('2026-11-17', 16, 15) }),
@@ -72,6 +76,7 @@ beforeEach(() => {
       from,
       to,
       totalMinutes: inRange.reduce((sum, p) => sum + p.workedMinutes, 0),
+      daysOff: daysOff.filter(({ day }) => day >= from && day <= to),
       periods: inRange,
     };
     return json(200, summary);
@@ -170,6 +175,51 @@ describe('MyHoursPage', () => {
     await expectNoA11yViolations(screen.getByRole('main'));
   });
 
+  it('lowers the goals for leave and public holidays', async () => {
+    daysOff = [
+      { day: '2026-11-18', reason: 'leave' },
+      { day: '2026-11-19', reason: 'holiday' },
+    ];
+    renderPage();
+    expect(await screen.findByRole('progressbar', { name: 'Cette semaine' })).toHaveAttribute('aria-valuetext', '19h11 sur 21h00');
+    expect(screen.getByText('Congé : pas d’objectif')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Aujourd’hui' })).not.toBeInTheDocument();
+  });
+
+  it('expects nothing from a whole week off, named in the table', async () => {
+    daysOff = ['16', '17', '18', '19', '20'].map((d) => ({ day: `2026-11-${d}`, reason: 'leave' }));
+    periods = [period('2026-11-16')];
+    renderPage();
+    expect(await screen.findByText('Semaine non travaillée : pas d’objectif')).toBeInTheDocument();
+    const rows = within(await table()).getAllByRole('row').slice(1);
+    expect(cells(rows[1])).toEqual(['mar. 17 nov.', '-', '-', '-', '-', 'Congé']);
+    await expectNoA11yViolations(screen.getByRole('main'));
+  });
+
+  it('still shows the days off of a period without any clock', async () => {
+    daysOff = [{ day: '2026-11-17', reason: 'holiday' }];
+    periods = [];
+    renderPage();
+    expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
+    expect(within(await table()).getByText('Jour férié')).toBeInTheDocument();
+    expect(screen.getByText('Objectif 7h00 par jour, hors congés et jours fériés')).toBeInTheDocument();
+  });
+
+  it('shows a day declared without break', async () => {
+    periods = [period('2026-11-17', { sessions: 1, workedMinutes: 450, breakSkipped: true })];
+    renderPage();
+    const rows = within(await table()).getAllByRole('row').slice(1);
+    expect(cells(rows[1])[3]).toBe('Sans pause');
+  });
+
+  it('says when the break was taken off automatically', async () => {
+    periods = [period('2026-11-17', { sessions: 1, workedMinutes: 420, autoBreakMinutes: 60 })];
+    renderPage();
+    const rows = within(await table()).getAllByRole('row').slice(1);
+    expect(cells(rows[1])[3]).toBe('1h00 (auto)');
+    expect(screen.getByText(/la pause de votre équipe est déduite,\s+sauf si/)).toBeInTheDocument();
+  });
+
   it('loads the chosen period, keeps it in the URL and goes back with the history', async () => {
     const router = renderPage();
     await table();
@@ -222,7 +272,7 @@ describe('MyHoursPage', () => {
     // Still named after the week it shows, not the one being loaded
     const figure = screen.getByRole('figure', { name: 'Heures par jour, cette semaine' });
     await waitFor(() => expect(figure.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true'));
-    resolve(json(200, { from: '2026-11-09', to: '2026-11-15', totalMinutes: 0, periods: [] }));
+    resolve(json(200, { from: '2026-11-09', to: '2026-11-15', totalMinutes: 0, daysOff: [], periods: [] }));
     expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
     expect(screen.queryByRole('figure')).not.toBeInTheDocument();
   });
@@ -257,7 +307,7 @@ describe('MyHoursPage', () => {
     expect(await screen.findByText('Impossible de charger votre progression.')).toBeInTheDocument();
     expect(screen.getByText('Impossible de charger vos heures sur cette période.')).toBeInTheDocument();
 
-    summaryResponse = () => json(200, { from: '', to: '', totalMinutes: 0, periods: [] });
+    summaryResponse = () => json(200, { from: '', to: '', totalMinutes: 0, daysOff: [], periods: [] });
     await userEvent.click(screen.getAllByRole('button', { name: 'Réessayer' })[0]);
     expect(await screen.findByText('Aucun pointage sur cette période.')).toBeInTheDocument();
   });

@@ -4,10 +4,11 @@ import prisma from '../lib/prisma';
 import type { ReportQuery } from '../schemas/report.schema';
 import { clockInRange } from './clock.service';
 import type { ClockSession } from './hours.service';
+import { approvedLeaveDays } from './leave.service';
 import { computeReport, type ReportOptions } from './kpi.service';
 import { type Caller, isTeamManager } from './scope.service';
 
-export type ReportSettings = Omit<ReportOptions, 'from' | 'to' | 'createdAt'>;
+export type ReportSettings = Omit<ReportOptions, 'from' | 'to' | 'createdAt' | 'leaveDays'>;
 
 type Kpi<Unit extends string> = { value: number | null; unit: Unit };
 
@@ -77,7 +78,14 @@ export async function getReport(
           userId: { in: [...employees.keys()] },
           clockIn: clockInRange(from, to, settings.timezone),
         },
-        select: { userId: true, clockIn: true, clockOut: true, correctedById: true },
+        select: {
+          userId: true,
+          clockIn: true,
+          clockOut: true,
+          correctedById: true,
+          breakMinutes: true,
+          breakSkipped: true,
+        },
         orderBy: { clockIn: 'asc' },
       })
     : [];
@@ -89,6 +97,7 @@ export async function getReport(
     else byUser.set(userId, [session]);
   }
 
+  const leaveDays = await approvedLeaveDays([...employees.keys()], from, to);
   const report = computeReport(
     teams.map(team => ({
       teamId: team.id,
@@ -99,6 +108,7 @@ export async function getReport(
       userId,
       createdAt,
       sessions: byUser.get(userId) ?? [],
+      leaveDays: leaveDays.get(userId),
     })),
     { ...settings, from, to }
   );

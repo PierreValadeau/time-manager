@@ -16,6 +16,7 @@ vi.mock('../../../src/lib/prisma', () => ({ default: {
   teamMember: { findFirst: vi.fn(), deleteMany: vi.fn() },
   refreshToken: { updateMany: vi.fn() },
   passwordResetToken: { deleteMany: vi.fn() },
+  leave: { deleteMany: vi.fn() },
   $transaction: vi.fn(),
   $queryRaw: vi.fn(),
 } }));

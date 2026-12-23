@@ -8,12 +8,14 @@ import type {
   CorrectClockBody,
 } from '../schemas/clock.schema';
 import {
+  AUTO_BREAK_THRESHOLD_MINUTES,
   sessionMinutes,
   sessionStatus,
   summarizeSessions,
   type HoursSummary,
   type SessionStatus,
 } from './hours.service';
+import { listDaysOff, type DayOff } from './leave.service';
 import { isManagerOfEmployee, isSelf, resolveUserId, type Caller } from './scope.service';
 
 // Session object of the contract, section 6
@@ -23,6 +25,8 @@ export type SessionDto = {
   clockIn: Date;
   clockOut: Date | null;
   workedMinutes: number | null;
+  breakMinutes: number;
+  breakSkipped: boolean;
   status: SessionStatus;
 };
 
@@ -37,6 +41,8 @@ export function toSessionDto(clock: Clock, now: Date, anomalyThresholdHours: num
     clockOut: clock.clockOut,
     // Only a finished, trusted session has a duration
     workedMinutes: status === 'closed' ? sessionMinutes(clock, now) : null,
+    breakMinutes: clock.breakMinutes,
+    breakSkipped: clock.breakSkipped,
     status,
   };
 }
@@ -45,10 +51,12 @@ const concurrentClock = () =>
   new AppError(409, 'CONFLICT', 'Un pointage est déjà en cours de traitement, réessayez');
 
 // POST /clocks: clock in without an open session, clock out otherwise.
+// breakTaken: the answer to "Avez-vous pris votre pause ?", only read when clocking out
 export async function toggleClock(
   userId: string,
   now: Date,
-  anomalyThresholdHours: number
+  anomalyThresholdHours: number,
+  breakTaken?: boolean
 ): Promise<ToggleResult> {
   try {
     return await prisma.$transaction(async tx => {
@@ -65,25 +73,38 @@ export async function toggleClock(
       // request closed the session first, it matches no row instead of overwriting it.
       // now is read before the transaction: a session opened by a later concurrent
       // request must not be closed before its start (CHECK clocks_out_after_in)
-      const close = async (clock: Clock) => {
+      const close = async (clock: Clock, breakSkipped = false) => {
         const { count } = await tx.clock.updateMany({
           where: { id: clock.id, clockOut: null, clockIn: { lt: now } },
-          data: { clockOut: now },
+          data: { clockOut: now, breakSkipped },
         });
         if (count === 0) throw concurrentClock();
-        return { ...clock, clockOut: now };
+        return { ...clock, clockOut: now, breakSkipped };
       };
 
       if (open && sessionStatus(open, now, anomalyThresholdHours) === 'open') {
-        const closed = await close(open);
+        const longDay =
+          sessionMinutes({ ...open, clockOut: now }, now) > AUTO_BREAK_THRESHOLD_MINUTES;
+        const closed = await close(open, longDay && breakTaken === false);
         return { action: 'clockOut', session: toSessionDto(closed, now, anomalyThresholdHours) };
       }
+
+      // An answer is only for a clock-out: the session was closed meanwhile (other device)
+      // or has become an anomaly. Clocking in instead would open a day nobody asked for
+      if (breakTaken !== undefined) throw concurrentClock();
 
       // Forgotten clock-out: close it so the employee is not blocked. It stays an anomaly,
       // until a manager corrects it (PUT /clocks/:id)
       if (open) await close(open);
 
-      const created = await tx.clock.create({ data: { userId, clockIn: now } });
+      // Several teams: the shortest break; a team without one is ignored
+      const { _min } = await tx.team.aggregate({
+        where: { members: { some: { userId } } },
+        _min: { breakMinutes: true },
+      });
+      const created = await tx.clock.create({
+        data: { userId, clockIn: now, breakMinutes: _min.breakMinutes ?? 0 },
+      });
       return { action: 'clockIn', session: toSessionDto(created, now, anomalyThresholdHours) };
     });
   } catch (err) {
@@ -153,7 +174,11 @@ export type HistoryOptions = {
 
 // SQL twin of sessionStatus (hours.service.ts): Prisma cannot compare two columns.
 // tests/db checks that both agree
-function statusCondition(status: SessionStatus, now: Date, anomalyThresholdHours: number): Prisma.Sql {
+function statusCondition(
+  status: SessionStatus,
+  now: Date,
+  anomalyThresholdHours: number
+): Prisma.Sql {
   const isAnomaly = Prisma.sql`(corrected_by IS NULL AND COALESCE(clock_out, ${now}::timestamptz) - clock_in
     > make_interval(secs => ${anomalyThresholdHours * 3600}::float8))`;
   if (status === 'anomaly') return isAnomaly;
@@ -211,6 +236,7 @@ export type ClockSummary = HoursSummary & {
   from: string;
   to: string;
   groupBy: ClockSummaryQuery['groupBy'];
+  daysOff: DayOff[];
 };
 
 // GET /users/:id/clocks/summary: worked minutes per local day or ISO week
@@ -223,14 +249,23 @@ export async function getClockSummary(
   const { now, anomalyThresholdHours, timezone } = options;
 
   // Same rule as the history: a session belongs to the day of its clock-in
-  const sessions = await prisma.clock.findMany({
-    where: { userId, clockIn: clockInRange(from, to, timezone) },
-    select: { clockIn: true, clockOut: true, correctedById: true },
-    orderBy: { clockIn: 'asc' },
-  });
+  const [sessions, daysOff] = await Promise.all([
+    prisma.clock.findMany({
+      where: { userId, clockIn: clockInRange(from, to, timezone) },
+      select: {
+        clockIn: true,
+        clockOut: true,
+        correctedById: true,
+        breakMinutes: true,
+        breakSkipped: true,
+      },
+      orderBy: { clockIn: 'asc' },
+    }),
+    listDaysOff(userId, from, to),
+  ]);
 
   const summary = summarizeSessions(sessions, { groupBy, timezone, now, anomalyThresholdHours });
-  return { userId, from, to, groupBy, ...summary };
+  return { userId, from, to, groupBy, daysOff, ...summary };
 }
 
 // PUT /clocks/:id: a manager of the employee, the manager themselves, or the admin rewrites a session.
@@ -242,16 +277,20 @@ export async function correctClock(
   now: Date,
   anomalyThresholdHours: number
 ): Promise<SessionDto> {
-  const { clockIn, clockOut, reason } = body;
+  const { clockIn, clockOut, reason, breakTaken } = body;
 
   // A missing session is a 404, not a 403 (same order as authorizeClockRead)
-  const existing = await prisma.clock.findUnique({ where: { id: clockId }, select: { userId: true } });
+  const existing = await prisma.clock.findUnique({
+    where: { id: clockId },
+    select: { userId: true },
+  });
   if (!existing) throw new AppError(404, 'NOT_FOUND', 'Session introuvable');
 
   // A manager may correct their own clocks (team decision), even outside any team they manage;
   // correctedById then equals the owner, so self-corrections stay visible
   const ownManagerSession = caller.role === 'manager' && isSelf(caller, existing.userId);
-  if (!ownManagerSession && !(await isManagerOfEmployee(caller, existing.userId))) throw forbidden();
+  if (!ownManagerSession && !(await isManagerOfEmployee(caller, existing.userId)))
+    throw forbidden();
 
   // Only a past session can be corrected: clockOut > clockIn, so clockIn is past too
   if (clockOut > now) {
@@ -284,7 +323,13 @@ export async function correctClock(
     // no open session and answers 409 (see toggleClock)
     return tx.clock.update({
       where: { id: clockId },
-      data: { clockIn, clockOut, correctedById: caller.id, correctionReason: reason },
+      data: {
+        clockIn,
+        clockOut,
+        correctedById: caller.id,
+        correctionReason: reason,
+        ...(breakTaken !== undefined && { breakSkipped: !breakTaken }),
+      },
     });
   });
 

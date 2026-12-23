@@ -265,6 +265,20 @@ describe('updateUser (PostgreSQL)', () => {
     expect(await stored(gone.id)).toMatchObject({ lastName: 'supprimé', email: 'deleted-1@trinity.invalid' });
     lookup.mockRestore();
   });
+
+  it('refuses to demote a manager who still manages a team (409), then accepts once it is handed over', async () => {
+    const nadia = await prisma.user.create({ data: { ...body('nadia@trinity.com'), role: 'manager' } });
+    const paul = await prisma.user.create({ data: { ...body('paul@trinity.com'), role: 'manager' } });
+    const team = await prisma.team.create({ data: { name: 'Support N1', managerId: nadia.id } });
+    const demote = () => updateUser(admin, nadia.id, { ...body('nadia@trinity.com'), role: 'employee' });
+
+    await expect(demote()).rejects.toMatchObject({ status: 409, details: [{ field: 'role', issue: 'manages_team' }] });
+    expect((await stored(nadia.id)).role).toBe('manager');
+
+    await prisma.team.update({ where: { id: team.id }, data: { managerId: paul.id } });
+    await demote();
+    expect((await stored(nadia.id)).role).toBe('employee');
+  });
 });
 
 describe('anonymizeUser (PostgreSQL)', () => {
@@ -315,6 +329,22 @@ describe('anonymizeUser (PostgreSQL)', () => {
     expect(await prisma.clock.count({ where: { userId: camille.id } })).toBe(1);
     expect(await prisma.refreshToken.findMany({ where: { userId: camille.id, revokedAt: null } })).toEqual([]);
     expect(await prisma.passwordResetToken.count({ where: { userId: camille.id } })).toBe(0);
+  });
+
+  it('removes the pending leave and keeps the decided ones', async () => {
+    const { camille } = await people();
+    const leave = (day: string, status: 'pending' | 'approved' | 'rejected') => ({
+      userId: camille.id,
+      startDate: new Date(day),
+      endDate: new Date(day),
+      status,
+    });
+    await prisma.leave.createMany({
+      data: [leave('2026-12-01', 'pending'), leave('2026-12-02', 'approved'), leave('2026-12-03', 'rejected')],
+    });
+    await anonymizeUser(admin, camille.id);
+    const left = await prisma.leave.findMany({ orderBy: { startDate: 'asc' } });
+    expect(left.map(l => l.status)).toEqual(['approved', 'rejected']);
   });
 
   it('refuses with 409 a manager who still manages a team, and changes nothing', async () => {
