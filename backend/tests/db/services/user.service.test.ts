@@ -317,6 +317,22 @@ describe('anonymizeUser (PostgreSQL)', () => {
     expect(await prisma.passwordResetToken.count({ where: { userId: camille.id } })).toBe(0);
   });
 
+  it('removes the pending leave and keeps the decided ones', async () => {
+    const { camille } = await people();
+    const leave = (day: string, status: 'pending' | 'approved' | 'rejected') => ({
+      userId: camille.id,
+      startDate: new Date(day),
+      endDate: new Date(day),
+      status,
+    });
+    await prisma.leave.createMany({
+      data: [leave('2026-12-01', 'pending'), leave('2026-12-02', 'approved'), leave('2026-12-03', 'rejected')],
+    });
+    await anonymizeUser(admin, camille.id);
+    const left = await prisma.leave.findMany({ orderBy: { startDate: 'asc' } });
+    expect(left.map(l => l.status)).toEqual(['approved', 'rejected']);
+  });
+
   it('refuses with 409 a manager who still manages a team, and changes nothing', async () => {
     const { manager, camille } = await people();
     await prisma.team.create({
