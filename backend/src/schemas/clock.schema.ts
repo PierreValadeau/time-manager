@@ -64,6 +64,8 @@ export const correctClockSchema = z
     clockIn: instant,
     clockOut: instant,
     reason: z.string().trim().min(1).max(MAX_REASON_LENGTH),
+    // false: the day was worked without a break, nothing is taken off
+    breakTaken: z.boolean().optional(),
   })
   // Same rule as the CHECK clocks_out_after_in, answered as a 400 instead of a 500.
   .refine(
@@ -77,3 +79,13 @@ export const correctClockSchema = z
   );
 
 export type CorrectClockBody = z.infer<typeof correctClockSchema>;
+
+// POST /clocks: no time ever comes from the client, unknown fields are dropped
+export const toggleClockSchema = z
+  .object({
+    // Asked at clock-out after more than 6 h without a clocked break
+    breakTaken: z.boolean().optional(),
+  })
+  .optional();
+
+export type ToggleClockBody = z.infer<typeof toggleClockSchema>;

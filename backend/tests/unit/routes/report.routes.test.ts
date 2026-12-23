@@ -12,6 +12,7 @@ vi.mock('../../../src/lib/prisma', () => ({
   default: {
     team: { findUnique: vi.fn(), findMany: vi.fn() },
     clock: { findMany: vi.fn() },
+    leave: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
