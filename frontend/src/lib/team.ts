@@ -123,6 +123,26 @@ export function useCorrectSession(
   });
 }
 
+// A day the employee never clocked, added afterwards by their manager
+export type NewDay = { teamId: string; member: Person; day: Correction };
+
+// POST /users/:id/clocks: the new session enters the averages and KPIs
+export function useCreateSession(
+  onCreated: (newDay: NewDay) => void,
+  onRefused: (newDay: NewDay, error: Error) => void
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ member, day }: NewDay) =>
+      api.post<Session>(`/users/${encodeURIComponent(member.id)}/clocks`, day),
+    onSuccess: (_, newDay) => {
+      void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
+      onCreated(newDay);
+    },
+    onError: (error, newDay) => onRefused(newDay, error),
+  });
+}
+
 // ISO instant to the value of <input type="datetime-local">, in the browser zone
 export function toLocalInput(iso: string): string {
   const date = new Date(iso);

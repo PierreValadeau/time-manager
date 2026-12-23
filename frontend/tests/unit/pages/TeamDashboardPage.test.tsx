@@ -558,4 +558,146 @@ describe('TeamDashboardPage', () => {
     const select = await screen.findByRole('combobox', { name: 'Équipe' });
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Zone Nord']);
   });
+
+  describe('new day', () => {
+    let teamDetail: { breakMinutes: number | null; members: ReturnType<typeof person>[] };
+    let postResponse: () => Response | Promise<Response>;
+
+    beforeEach(() => {
+      teamDetail = {
+        breakMinutes: 60,
+        members: [person('user-Bruno', 'Bruno', 'Durand'), person('user-Camille', 'Camille', 'Durand')],
+      };
+      postResponse = () => json(201, { ...anomalies[0], status: 'closed' });
+      const original = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === '/api/v1/teams/team-a')
+          return json(200, { id: 'team-a', name: 'Support N1', description: null, manager: person(ME, 'Nadia', 'Benali'), ...teamDetail });
+        if (init?.method === 'POST' && /^\/api\/v1\/users\/[^/]+\/clocks$/.test(url)) return postResponse();
+        return original(url, init);
+      });
+    });
+
+    const section = () => screen.getByRole('region', { name: 'Journée non pointée' });
+    const openForm = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une journée' }));
+      return within(section()).findByRole('combobox', { name: /Membre/ });
+    };
+    const fillDay = async (member = 'Camille Durand') => {
+      await userEvent.selectOptions(await openForm(), member);
+      await userEvent.type(within(section()).getByLabelText(/Arrivée/), '2026-11-17T09:00');
+      await userEvent.type(within(section()).getByLabelText(/Départ/), '2026-11-17T17:30');
+      await userEvent.type(within(section()).getByLabelText(/Motif/), 'Badge oublié');
+    };
+    const postCall = () => fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+
+    it('loads the members only when the form opens', async () => {
+      renderPage();
+      const button = await screen.findByRole('button', { name: 'Ajouter une journée' });
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      const detailCalls = () => calls('/api/v1/teams/team-a').filter((url) => url === '/api/v1/teams/team-a');
+      expect(detailCalls()).toEqual([]);
+
+      await openForm();
+
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      expect(detailCalls()).toHaveLength(1);
+      await expectNoA11yViolations(screen.getByRole('main'));
+    });
+
+    it('adds the day of the chosen member, then refreshes the indicators and gives the focus back', async () => {
+      renderPage();
+      await fillDay();
+      await userEvent.click(within(section()).getByRole('checkbox', { name: /ne pas déduire la pause de 1h00/ }));
+      const summaryCallsBefore = calls('/summary?').length;
+
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+
+      expect(await screen.findByText('Journée ajoutée pour Camille Durand')).toBeInTheDocument();
+      const [url, init] = postCall()!;
+      expect(url).toBe('/api/v1/users/user-Camille/clocks');
+      expect(JSON.parse(init.body)).toEqual({
+        clockIn: new Date(2026, 10, 17, 9, 0).toISOString(),
+        clockOut: new Date(2026, 10, 17, 17, 30).toISOString(),
+        reason: 'Badge oublié',
+        breakTaken: false,
+      });
+      await waitFor(() => expect(within(section()).queryByLabelText(/Motif/)).toBeNull());
+      expect(screen.getByRole('button', { name: 'Ajouter une journée' })).toHaveFocus();
+      expect(calls('/summary?').length).toBeGreaterThan(summaryCallsBefore);
+    });
+
+    it('sends no break answer when the team has no break', async () => {
+      teamDetail.breakMinutes = null;
+      renderPage();
+      await fillDay('Bruno Durand');
+      expect(within(section()).queryByRole('checkbox')).not.toBeInTheDocument();
+
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+
+      await waitFor(() => expect(postCall()).toBeDefined());
+      expect(postCall()![0]).toBe('/api/v1/users/user-Bruno/clocks');
+      expect(JSON.parse(postCall()![1].body)).not.toHaveProperty('breakTaken');
+    });
+
+    it('starts without a member and asks for one first', async () => {
+      renderPage();
+      const select = await openForm();
+      expect(select).toHaveValue('');
+
+      await userEvent.type(within(section()).getByLabelText(/Arrivée/), '2026-11-17T09:00');
+      await userEvent.type(within(section()).getByLabelText(/Départ/), '2026-11-17T17:30');
+      await userEvent.type(within(section()).getByLabelText(/Motif/), 'Badge oublié');
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+
+      expect(select).toHaveFocus();
+      expect(select).toHaveAccessibleDescription('Choisissez un membre.');
+      expect(postCall()).toBeUndefined();
+
+      await userEvent.selectOptions(select, 'Bruno Durand');
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+      await waitFor(() => expect(postCall()?.[0]).toBe('/api/v1/users/user-Bruno/clocks'));
+    });
+
+    it('checks the times and the reason before sending', async () => {
+      renderPage();
+      await userEvent.selectOptions(await openForm(), 'Camille Durand');
+
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+
+      expect(within(section()).getByLabelText(/Arrivée/)).toHaveFocus();
+      expect(within(section()).getByLabelText(/Arrivée/)).toHaveAccessibleDescription('Renseignez l’arrivée.');
+      expect(within(section()).getByLabelText(/Motif/)).toHaveAccessibleDescription(
+        'Enregistré avec la session. Indiquez le motif de l’ajout.',
+      );
+      expect(postCall()).toBeUndefined();
+    });
+
+    it('keeps the form and shows the API message when the day overlaps a session', async () => {
+      postResponse = () => apiError(409, 'CONFLICT', 'La session chevauche une autre session de ce salarié');
+      renderPage();
+      await fillDay();
+
+      await userEvent.click(within(section()).getByRole('button', { name: 'Ajouter la journée' }));
+
+      const form = within(section()).getByLabelText(/Motif/).closest('form')!;
+      expect(await within(form).findByRole('alert')).toHaveTextContent('La session chevauche une autre session de ce salarié');
+      expect(within(section()).getByLabelText(/Motif/)).toHaveValue('Badge oublié');
+    });
+
+    it('says when the team has no member', async () => {
+      teamDetail.members = [];
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une journée' }));
+      expect(await within(section()).findByText('Cette équipe n’a aucun membre.')).toBeInTheDocument();
+    });
+
+    it('gives the focus back to "Ajouter une journée" after a cancel', async () => {
+      renderPage();
+      await openForm();
+      await userEvent.click(within(section()).getByRole('button', { name: 'Annuler' }));
+      expect(within(section()).queryByRole('combobox')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Ajouter une journée' })).toHaveFocus();
+    });
+  });
 });
