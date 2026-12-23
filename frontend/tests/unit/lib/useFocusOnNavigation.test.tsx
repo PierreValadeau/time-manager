@@ -1,11 +1,11 @@
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { resetFocusOnNavigation, useFocusOnNavigation } from '../../../src/lib/useFocusOnNavigation';
 
-// The hook remembers the last page: a fresh module for each test
+// The hook remembers the last page; tests/setup.ts resets it after each test
 async function renderApp(path: string) {
-  const { useFocusOnNavigation } = await import('../../../src/lib/useFocusOnNavigation');
   function Frame({ title }: { title: string }) {
     const ref = useRef<HTMLHeadingElement>(null);
     useFocusOnNavigation(ref);
@@ -38,11 +38,19 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.resetModules();
   vi.restoreAllMocks();
 });
 
 describe('useFocusOnNavigation', () => {
+  it('treats each test as a first page, whatever the page of the previous test', async () => {
+    // Same module for both renders, as in a page test file
+    await renderApp('/a');
+    cleanup();
+    resetFocusOnNavigation();
+    await renderApp('/b');
+    expect(document.body).toHaveFocus();
+  });
+
   it('leaves the focus alone on the first page', async () => {
     await renderApp('/a');
     expect(document.body).toHaveFocus();
