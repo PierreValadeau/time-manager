@@ -1,0 +1,42 @@
+.leaves,
+.leave-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.leave-list[aria-busy='true'] {
+  opacity: 0.7;
+  transition: opacity 0.2s;
+}
+
+.leave-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+.leave-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.leave-filter {
+  max-width: 240px;
+}
+
+.leave-actions,
+.leave-decisions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.leave-decisions {
+  justify-content: flex-end;
+}
+
+.leave-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
