@@ -80,6 +80,8 @@ function Layout() {
             <span className="sidebar-user-text">
               <span className="visually-hidden">Mon compte : </span>
               <span className="sidebar-user-name">{fullName}</span>
+              {/* Without it NVDA reads "Camille DémoEmployé": the spans are blocks, with no space between them */}
+              <span className="visually-hidden">, </span>
               <span className="sidebar-user-role">{ROLE_LABELS[user.role]}</span>
             </span>
           </NavLink>

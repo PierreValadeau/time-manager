@@ -100,7 +100,8 @@ describe('HomePage: clock state', () => {
     expect(await clockButton('Pointer mon départ')).toBeInTheDocument();
     expect(screen.getByText('En poste depuis 08:47')).toBeInTheDocument();
     const events = await within(history()).findAllByRole('listitem');
-    expect(events.map((event) => event.textContent)).toEqual(['Arrivée08:47', 'DépartEn cours']);
+    // The hidden " : " keeps NVDA from reading "DépartEn cours" as one word
+    expect(events.map((event) => event.textContent)).toEqual(['Arrivée : 08:47', 'Départ : En cours']);
   });
 
   it('takes the unclocked team break off a finished day over 6 h only', async () => {
@@ -130,7 +131,7 @@ describe('HomePage: clock state', () => {
     expect(await screen.findByText('Hors poste · dernier départ 17:00')).toBeInTheDocument();
     expect(screen.getByText(/7h14 travaillées aujourd’hui/)).toBeInTheDocument();
     const events = within(history()).getAllByRole('listitem');
-    expect(events.map((event) => event.textContent)).toEqual(['Arrivée08:47', 'Départ12:31', 'Arrivée13:30', 'Départ17:00']);
+    expect(events.map((event) => event.textContent)).toEqual(['Arrivée : 08:47', 'Départ : 12:31', 'Arrivée : 13:30', 'Départ : 17:00']);
   });
 
   it('offers to clock in after a forgotten clock-out and explains it', async () => {

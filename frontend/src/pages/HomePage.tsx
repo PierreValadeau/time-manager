@@ -147,6 +147,8 @@ function DayHistory({ day }: { day: string }) {
             <li key={key} className="day-event">
               <EventIcon size={18} aria-hidden="true" className="day-event-icon" />
               <span className="day-event-label">{label}</span>
+              {/* Without it NVDA reads "DépartEn cours": flex items get no space between them */}
+              <span className="visually-hidden"> : </span>
               {time ? (
                 <time className="day-event-time" dateTime={time}>
                   {formatTime(time)}

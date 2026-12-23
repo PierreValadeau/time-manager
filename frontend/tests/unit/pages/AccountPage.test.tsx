@@ -394,5 +394,7 @@ describe('navigation', () => {
   it('opens from the user block of the layout', async () => {
     await renderAccount();
     expect(screen.getByRole('link', { name: /^Mon compte :.*Léa Martin/ })).toHaveAttribute('href', '/mon-compte');
+    // A comma between the name and the role, or NVDA reads them as one word
+    expect(screen.getByRole('link', { name: /Léa Martin,/ })).toBeInTheDocument();
   });
 });
