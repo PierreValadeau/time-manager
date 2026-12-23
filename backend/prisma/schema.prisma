@@ -38,6 +38,14 @@ enum UserRole {
   @@map("user_role")
 }
 
+enum LeaveStatus {
+  pending
+  approved
+  rejected
+
+  @@map("leave_status")
+}
+
 model User {
   id           String   @id @default(uuid()) @db.Uuid
   firstName    String   @map("first_name") @db.VarChar(100)
@@ -61,6 +69,8 @@ model User {
   clockCorrections    Clock[]              @relation("ClockCorrector")
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  leaves              Leave[]              @relation("LeaveOwner")
+  leaveDecisions      Leave[]              @relation("LeaveApprover")
 
   @@map("users")
 }
@@ -70,6 +80,8 @@ model Team {
   name        String   @unique @db.VarChar(100)
   description String?
   managerId   String   @map("manager_id") @db.Uuid
+  // Pause méridienne en minutes ; vide : aucune déduction automatique
+  breakMinutes Int?    @map("break_minutes")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -103,6 +115,10 @@ model Clock {
   // Manager auteur d'une correction manuelle, avec son motif
   correctedById    String?   @map("corrected_by") @db.Uuid
   correctionReason String?   @map("correction_reason")
+  // Pause de l'équipe figée à l'arrivée : changer le réglage ne modifie pas les anciens totaux
+  breakMinutes     Int       @default(0) @map("break_minutes")
+  // Le salarié (ou le manager en corrigeant) déclare une journée sans pause : rien n'est déduit
+  breakSkipped     Boolean   @default(false) @map("break_skipped")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   
@@ -114,6 +130,26 @@ model Clock {
 
   @@index([userId, clockIn])
   @@map("clocks")
+}
+
+// CHECK leaves_end_not_before_start : ajouté en SQL dans la migration
+model Leave {
+  id           String      @id @default(uuid()) @db.Uuid
+  userId       String      @map("user_id") @db.Uuid
+  // Jours locaux (APP_TIMEZONE), bornes incluses
+  startDate    DateTime    @map("start_date") @db.Date
+  endDate      DateTime    @map("end_date") @db.Date
+  status       LeaveStatus @default(pending)
+  // Manager ou admin auteur de la décision, approbation comme refus
+  approvedById String?     @map("approved_by") @db.Uuid
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User  @relation("LeaveOwner", fields: [userId], references: [id], onDelete: Restrict)
+  approvedBy User? @relation("LeaveApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, startDate])
+  @@map("leaves")
 }
 
 model RefreshToken {
