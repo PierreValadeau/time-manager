@@ -13,6 +13,7 @@ vi.mock('../../../src/lib/prisma', () => ({
     user: { findUnique: vi.fn() },
     teamMember: { findFirst: vi.fn() },
     clock: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn() },
+    leave: { findMany: vi.fn().mockResolvedValue([]) },
     $queryRaw: vi.fn(),
   },
 }));
@@ -305,11 +306,14 @@ describe('GET /users/:id/clocks/summary', () => {
       from: '2026-10-05',
       to: '2026-10-11',
       groupBy: 'day',
+      daysOff: [],
       totalMinutes: 930,
       periods: [
         {
           period: '2026-10-05',
           workedMinutes: 450,
+          autoBreakMinutes: 0,
+          breakSkipped: false,
           firstClockIn: '2026-10-05T07:00:00.000Z',
           lastClockOut: '2026-10-05T15:30:00.000Z',
           sessions: 2,
@@ -318,6 +322,8 @@ describe('GET /users/:id/clocks/summary', () => {
         {
           period: '2026-10-06',
           workedMinutes: 480,
+          autoBreakMinutes: 0,
+          breakSkipped: false,
           firstClockIn: '2026-10-06T07:00:00.000Z',
           lastClockOut: '2026-10-06T15:00:00.000Z',
           sessions: 1,
@@ -334,7 +340,7 @@ describe('GET /users/:id/clocks/summary', () => {
         userId: CAMILLE,
         clockIn: { gte: new Date('2026-10-04T22:00:00Z'), lt: new Date('2026-10-11T22:00:00Z') },
       },
-      select: { clockIn: true, clockOut: true, correctedById: true },
+      select: { clockIn: true, clockOut: true, correctedById: true, breakMinutes: true, breakSkipped: true },
       orderBy: { clockIn: 'asc' },
     });
   });

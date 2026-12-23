@@ -17,6 +17,7 @@ import {
   type SessionDto,
 } from './clock.service';
 import type { ClockSession } from './hours.service';
+import { approvedLeaveDays } from './leave.service';
 import { computeTeamAverages, type TeamAverages } from './kpi.service';
 import { Caller, isTeamManager } from './scope.service';
 
@@ -28,6 +29,7 @@ export const teamSelect = {
   id: true,
   name: true,
   description: true,
+  breakMinutes: true,
   createdAt: true,
   updatedAt: true,
   manager: { select: { id: true, firstName: true, lastName: true } },
@@ -316,7 +318,14 @@ export async function getTeamSummary(
           userId: { in: members.map(m => m.id) },
           clockIn: clockInRange(from, to, timezone),
         },
-        select: { userId: true, clockIn: true, clockOut: true, correctedById: true },
+        select: {
+          userId: true,
+          clockIn: true,
+          clockOut: true,
+          correctedById: true,
+          breakMinutes: true,
+          breakSkipped: true,
+        },
         orderBy: { clockIn: 'asc' },
       })
     : [];
@@ -328,6 +337,7 @@ export async function getTeamSummary(
     else byUser.set(userId, [session]);
   }
 
+  const leaveDays = await approvedLeaveDays(members.map(m => m.id), from, to);
   const averages = computeTeamAverages(
     members.map(({ id, firstName, lastName, createdAt }) => ({
       userId: id,
@@ -335,6 +345,7 @@ export async function getTeamSummary(
       lastName,
       createdAt,
       sessions: byUser.get(id) ?? [],
+      leaveDays: leaveDays.get(id),
     })),
     { from, to, timezone, now, anomalyThresholdHours }
   );

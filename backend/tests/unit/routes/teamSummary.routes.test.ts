@@ -12,6 +12,7 @@ vi.mock('../../../src/lib/prisma', () => ({
   default: {
     team: { findUnique: vi.fn() },
     clock: { findMany: vi.fn() },
+    leave: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -167,8 +168,8 @@ describe('GET /teams/:id/summary', () => {
       // Weeks 41 to 43: (2100 + 0 + 0 + 360 + 0 + 0) / 6
       averageWeeklyMinutes: 410,
       members: [
-        { userId: CAMILLE, firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: 420, averageWeeklyMinutes: 700 },
-        { userId: BRUNO, firstName: 'Bruno', lastName: 'Martin', averageDailyMinutes: 360, averageWeeklyMinutes: 120 },
+        { userId: CAMILLE, firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: 420, averageWeeklyMinutes: 700, daysWithoutBreak: 0 },
+        { userId: BRUNO, firstName: 'Bruno', lastName: 'Martin', averageDailyMinutes: 360, averageWeeklyMinutes: 120, daysWithoutBreak: 0 },
       ],
     });
   });
@@ -191,7 +192,7 @@ describe('GET /teams/:id/summary', () => {
         // Paris is UTC+2 on 1 October and UTC+1 on 31 October
         clockIn: { gte: new Date('2026-09-30T22:00:00Z'), lt: new Date('2026-10-31T23:00:00Z') },
       },
-      select: { userId: true, clockIn: true, clockOut: true, correctedById: true },
+      select: { userId: true, clockIn: true, clockOut: true, correctedById: true, breakMinutes: true, breakSkipped: true },
       orderBy: { clockIn: 'asc' },
     });
   });

@@ -283,3 +283,78 @@ describe('correctClock (PostgreSQL)', () => {
     expect(rejected?.status === 'rejected' && rejected.reason).toMatchObject({ status: 409, code: 'CONFLICT' });
   });
 });
+
+describe('automatic break (PostgreSQL)', () => {
+  const createManager = () =>
+    prisma.user.create({
+      data: { firstName: 'Nadia', lastName: 'Benali', email: 'nadia@trinity.com', role: 'manager' },
+    });
+  const createTeam = (name: string, managerId: string, breakMinutes: number | null) =>
+    prisma.team.create({ data: { name, managerId, breakMinutes, members: { create: { userId } } } });
+  const workDay = async (day: string) => {
+    await toggleClock(userId, new Date(`${day}T07:00:00Z`), THRESHOLD_HOURS);
+    await toggleClock(userId, new Date(`${day}T15:00:00Z`), THRESHOLD_HOURS);
+  };
+
+  it('uses the shortest break of the teams, and never changes a past day', async () => {
+    const manager = await createManager();
+    await workDay('2026-10-05'); // no team yet
+    const support = await createTeam('Support', manager.id, 60);
+    await createTeam('Achats', manager.id, 120);
+    await createTeam('Ventes', manager.id, null);
+    await workDay('2026-10-06');
+
+    await prisma.team.update({ where: { id: support.id }, data: { breakMinutes: 90 } });
+    await workDay('2026-10-07');
+    await prisma.teamMember.deleteMany({ where: { userId } });
+    await workDay('2026-10-08');
+
+    const { periods } = await getClockSummary(
+      userId,
+      { from: '2026-10-05', to: '2026-10-11', groupBy: 'day' },
+      { now: new Date('2026-10-12T08:00:00Z'), anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' }
+    );
+    expect(periods.map(p => [p.workedMinutes, p.autoBreakMinutes])).toEqual([
+      [480, 0],
+      [420, 60],
+      [390, 90],
+      [480, 0],
+    ]);
+  });
+
+  it('refuses an out of range break in the database', async () => {
+    const manager = await createManager();
+    await expect(createTeam('Support', manager.id, 0)).rejects.toThrow(/teams_break_minutes_range/);
+  });
+});
+
+describe('break answer (PostgreSQL)', () => {
+  it('stores the answer at clock-out and lets a manager change it', async () => {
+    const manager = await prisma.user.create({
+      data: { firstName: 'Nadia', lastName: 'Benali', email: 'nadia@trinity.com', role: 'manager' },
+    });
+    await prisma.team.create({
+      data: { name: 'Support', managerId: manager.id, breakMinutes: 60, members: { create: { userId } } },
+    });
+    await toggleClock(userId, new Date('2026-10-05T07:00:00Z'), THRESHOLD_HOURS);
+    const { session } = await toggleClock(userId, new Date('2026-10-05T14:30:00Z'), THRESHOLD_HOURS, false);
+    const now = new Date('2026-10-06T08:00:00Z');
+    const total = async () =>
+      (
+        await getClockSummary(
+          userId,
+          { from: '2026-10-05', to: '2026-10-05', groupBy: 'day' },
+          { now, anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' }
+        )
+      ).totalMinutes;
+    expect(await total()).toBe(450);
+
+    const caller = { id: manager.id, role: 'manager' as const };
+    const times = { clockIn: session.clockIn, clockOut: session.clockOut!, reason: 'Pause prise' };
+    await correctClock(caller, session.id, { ...times, breakTaken: true }, now, THRESHOLD_HOURS);
+    expect(await total()).toBe(390);
+    // Absent: the answer is kept
+    await correctClock(caller, session.id, times, now, THRESHOLD_HOURS);
+    expect(await total()).toBe(390);
+  });
+});

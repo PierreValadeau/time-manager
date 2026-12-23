@@ -3,13 +3,19 @@ import { correctClockHandler, toggleClockHandler } from '../controllers/clock.co
 import { authenticate, requireRole } from '../middlewares/auth';
 import { userLimiter } from '../middlewares/rateLimit';
 import validate from '../middlewares/validate';
-import { correctClockSchema } from '../schemas/clock.schema';
+import { correctClockSchema, toggleClockSchema } from '../schemas/clock.schema';
 import { idParamSchema } from '../schemas/common.schema';
 
 const router = Router();
 
 // Contract, section 6: employees and managers clock; the admin never does
-router.post('/', authenticate, requireRole('employee', 'manager'), toggleClockHandler);
+router.post(
+  '/',
+  authenticate,
+  requireRole('employee', 'manager'),
+  validate({ body: toggleClockSchema }),
+  toggleClockHandler
+);
 
 // Contract, section 6: manager of the employee or admin.
 router.put(

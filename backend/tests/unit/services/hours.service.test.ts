@@ -117,6 +117,8 @@ describe('summarizeSessions', () => {
       {
         period: '2026-10-05',
         workedMinutes: 450,
+        autoBreakMinutes: 0,
+        breakSkipped: false,
         firstClockIn: new Date('2026-10-05T07:00:00Z'),
         lastClockOut: new Date('2026-10-05T15:30:00Z'),
         sessions: 2,
@@ -254,5 +256,74 @@ describe('summarizeSessions', () => {
 
   it('returns an empty summary with no session', () => {
     expect(summarizeSessions([], options())).toEqual({ totalMinutes: 0, periods: [] });
+  });
+});
+
+describe('automatic break', () => {
+  const day = (clockIn: string, clockOut: string | null, overrides: Partial<ClockSession> = {}) => ({
+    ...session(`2026-10-05T${clockIn}:00Z`, clockOut && `2026-10-05T${clockOut}:00Z`),
+    breakMinutes: 60,
+    ...overrides,
+  });
+  const total = (sessions: ClockSession[], overrides = {}) => {
+    const { totalMinutes, periods } = summarizeSessions(sessions, options(overrides));
+    return { totalMinutes, autoBreakMinutes: periods[0].autoBreakMinutes };
+  };
+
+  it('is taken off a long day clocked in one go', () => {
+    expect(total([day('07:00', '15:00')])).toEqual({ totalMinutes: 420, autoBreakMinutes: 60 });
+  });
+
+  it('leaves a clocked break as it is, even a shorter one', () => {
+    expect(total([day('07:00', '10:00'), day('10:45', '15:00')])).toEqual({ totalMinutes: 435, autoBreakMinutes: 0 });
+  });
+
+  it.each([
+    ['11:00', 240, 0],
+    ['13:00', 360, 0],
+    ['13:01', 301, 60], // over 6 h: the employee answered yes
+    ['13:30', 330, 60],
+  ])('takes the whole break off a day over 6 h only (07:00 to %s)', (clockOut, totalMinutes, autoBreakMinutes) => {
+    expect(total([day('07:00', clockOut)])).toEqual({ totalMinutes, autoBreakMinutes });
+  });
+
+  it('takes nothing off when an anomaly shares the day: the day was split', () => {
+    const anomaly = { ...session('2026-10-05T16:00:00Z', null), breakMinutes: 60 };
+    const { periods } = summarizeSessions([day('07:00', '15:00'), anomaly], options());
+    expect(periods[0]).toMatchObject({ workedMinutes: 480, autoBreakMinutes: 0 });
+  });
+
+  it('applies to a session spanning midnight, on its clock-in day', () => {
+    const night = { ...session('2026-10-05T19:00:00Z', '2026-10-06T03:00:00Z'), breakMinutes: 60 };
+    const { periods } = summarizeSessions([night], options());
+    expect(periods).toMatchObject([{ period: '2026-10-05', workedMinutes: 420, autoBreakMinutes: 60 }]);
+  });
+
+  it('takes nothing off a day declared without break, and flags it', () => {
+    const { periods } = summarizeSessions([day('07:00', '13:30', { breakSkipped: true })], options());
+    expect(periods[0]).toMatchObject({ workedMinutes: 390, autoBreakMinutes: 0, breakSkipped: true });
+  });
+
+  it('does not flag a short day or a team without break, whatever the answer', () => {
+    const flag = (s: ClockSession) => summarizeSessions([s], options()).periods[0].breakSkipped;
+    expect(flag(day('07:00', '12:00', { breakSkipped: true }))).toBe(false);
+    expect(flag(day('07:00', '15:00', { breakSkipped: true, breakMinutes: 0 }))).toBe(false);
+  });
+
+  it('takes nothing off without a break setting', () => {
+    expect(total([day('07:00', '15:00', { breakMinutes: 0 })]).totalMinutes).toBe(480);
+  });
+
+  it('waits for the end of an open session: the break may still be clocked', () => {
+    const now = new Date('2026-10-05T14:00:00Z');
+    expect(total([day('07:00', null)], { now })).toEqual({ totalMinutes: 420, autoBreakMinutes: 0 });
+  });
+
+  it('is counted per day when grouped by week', () => {
+    const tuesday = { ...session('2026-10-06T07:00:00Z', '2026-10-06T15:00:00Z'), breakMinutes: 30 };
+    expect(total([day('07:00', '15:00'), tuesday], { groupBy: 'week' })).toEqual({
+      totalMinutes: 870,
+      autoBreakMinutes: 90,
+    });
   });
 });

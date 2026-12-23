@@ -301,6 +301,8 @@ export async function anonymizeUser(actor: Caller, id: string): Promise<void> {
       select: { id: true },
     });
     await tx.teamMember.deleteMany({ where: { userId } });
+    // Nobody could decide on them any more; decided leave stays, like the clocks
+    await tx.leave.deleteMany({ where: { userId, status: 'pending' } });
     await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
     await tx.passwordResetToken.deleteMany({ where: { userId } });
   });

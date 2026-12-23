@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { teamSummaryQuerySchema } from '../../../src/schemas/team.schema';
+import { createTeamSchema, teamSummaryQuerySchema, updateTeamSchema } from '../../../src/schemas/team.schema';
 
 // Returns the fields in error, to check WHICH field is rejected
 const failingFields = (input: unknown) => {
@@ -46,5 +46,21 @@ describe('teamSummaryQuerySchema', () => {
 
   it.each(['05/10/2026', '2026-02-30', '2026-10-05T00:00:00Z'])('refuses a from that is not a day (%s)', from => {
     expect(failingFields({ from, to: '2026-10-31' })).toEqual(['from']);
+  });
+});
+
+describe('breakMinutes', () => {
+  const team = { name: 'Support', description: null, managerId: '33333333-3333-4333-8333-333333333333' };
+
+  it.each([1, 60, 240, null])('accepts %s', breakMinutes => {
+    expect(updateTeamSchema.safeParse({ ...team, breakMinutes }).success).toBe(true);
+  });
+
+  it.each([0, 241, 45.5, '60', undefined])('refuses %s in an update', breakMinutes => {
+    expect(updateTeamSchema.safeParse({ ...team, breakMinutes }).success).toBe(false);
+  });
+
+  it('is optional when creating a team', () => {
+    expect(createTeamSchema.safeParse(team).success).toBe(true);
   });
 });

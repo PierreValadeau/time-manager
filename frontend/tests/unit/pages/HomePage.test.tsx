@@ -31,6 +31,8 @@ const session = (overrides: Partial<Session>): Session => ({
   clockIn: at(8, 47),
   clockOut: null,
   workedMinutes: null,
+  breakMinutes: 0,
+  breakSkipped: false,
   status: 'open',
   ...overrides,
 });
@@ -99,6 +101,23 @@ describe('HomePage: clock state', () => {
     expect(screen.getByText('En poste depuis 08:47')).toBeInTheDocument();
     const events = await within(history()).findAllByRole('listitem');
     expect(events.map((event) => event.textContent)).toEqual(['Arrivée08:47', 'DépartEn cours']);
+  });
+
+  it('takes the unclocked team break off a finished day over 6 h only', async () => {
+    today = [session({ clockIn: at(9, 0), clockOut: at(17, 0), workedMinutes: 480, status: 'closed', breakMinutes: 60 })];
+    renderHome();
+    expect(await screen.findByText(/7h00 travaillées aujourd’hui \(pause de 1h00 déduite\)/)).toBeInTheDocument();
+
+    // A second session: the break was clocked
+    today = [...today, session({ id: 's2', clockIn: at(18, 0), clockOut: at(18, 30), workedMinutes: 30, status: 'closed', breakMinutes: 60 })];
+    await queryClient.invalidateQueries();
+    expect(await screen.findByText(/8h30 travaillées aujourd’hui$/)).toBeInTheDocument();
+  });
+
+  it('takes nothing off a day declared without break', async () => {
+    today = [session({ clockIn: at(9, 0), clockOut: at(15, 30), workedMinutes: 390, status: 'closed', breakMinutes: 60, breakSkipped: true })];
+    renderHome();
+    expect(await screen.findByText(/6h30 travaillées aujourd’hui$/)).toBeInTheDocument();
   });
 
   it('lists the closed sessions of the day and the last clock-out', async () => {
@@ -174,6 +193,91 @@ describe('HomePage: clocking', () => {
 
     expect(await screen.findByText('Départ enregistré à 17:30')).toBeInTheDocument();
     expect(await clockButton('Pointer mon arrivée')).toBeInTheDocument();
+  });
+
+  describe('break question', () => {
+    // Wednesday 23 December 2026, 15:00: every session below is in the past
+    const NOW = new Date(2026, 11, 23, 15, 0);
+    const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).toISOString();
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    // Open for 7 h, the only session of its day, in a team with a 1 h break
+    const longDay = (workedMinutes = 420) => {
+      current = session({ clockIn: hoursAgo(7), breakMinutes: 60 });
+      today = [current];
+      toggleResponse = () => {
+        const body = JSON.parse(String(calls('POST', '/clocks').at(-1)![1]!.body));
+        return json(200, { ...current, clockOut: at(17, 30), workedMinutes, status: 'closed', breakSkipped: !body.breakTaken });
+      };
+    };
+    const postedBodies = () => calls('POST', '/clocks').map(([, init]) => JSON.parse(String(init!.body)));
+
+    it.each([
+      ['Oui, la déduire', true, 'Départ enregistré à 17:30, pause de 1h00 déduite'],
+      ['Non, j’ai travaillé sans pause', false, 'Départ enregistré à 17:30, journée sans pause'],
+    ])('asks before clocking out, then sends "%s"', async (answer, breakTaken, toast) => {
+      longDay();
+      renderHome();
+      await userEvent.click(await clockButton('Pointer mon départ'));
+
+      const question = screen.getByRole('group', { name: /Avez-vous pris votre pause de 1h00/ });
+      expect(question).toHaveFocus();
+      expect(calls('POST', '/clocks')).toHaveLength(0);
+      await expectNoA11yViolations(document.body);
+
+      await userEvent.click(within(question).getByRole('button', { name: answer }));
+      expect(await screen.findByText(toast)).toBeInTheDocument();
+      expect(postedBodies()).toEqual([{ breakTaken }]);
+      // The answer buttons are gone: the focus goes back to the clock button
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Pointer mon/ })).toHaveFocus());
+    });
+
+    it('announces no deduction the server did not make', async () => {
+      // The server counted 6 h: its clock is the reference
+      longDay(360);
+      renderHome();
+      await userEvent.click(await clockButton('Pointer mon départ'));
+      await userEvent.click(screen.getByRole('button', { name: 'Oui, la déduire' }));
+      expect(await screen.findByText('Départ enregistré à 17:30')).toBeInTheDocument();
+    });
+
+    it('cancels without clocking out and gives the focus back', async () => {
+      longDay();
+      renderHome();
+      await userEvent.click(await clockButton('Pointer mon départ'));
+      await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Pointer mon départ' })).toHaveFocus());
+      expect(calls('POST', '/clocks')).toHaveLength(0);
+    });
+
+    it('reads the sessions of the clock-in day for a session started before midnight', async () => {
+      vi.setSystemTime(new Date(2026, 11, 23, 3, 0));
+      current = session({ clockIn: new Date(2026, 11, 22, 20, 0).toISOString(), breakMinutes: 60 });
+      today = [current];
+      renderHome();
+      await userEvent.click(await clockButton('Pointer mon départ'));
+      expect(screen.getByRole('group', { name: /Avez-vous pris votre pause/ })).toBeInTheDocument();
+      expect(calls('GET', '/users/me/clocks?from=2026-12-22&to=2026-12-22')).toHaveLength(1);
+    });
+
+    it.each([
+      ['a day of 6 h or less', 6, 60, false],
+      ['a team without break', 7, 0, false],
+      ['a break already clocked', 7, 60, true],
+    ])('does not ask for %s', async (_label, hours, breakMinutes, clocked) => {
+      current = session({ clockIn: hoursAgo(hours), breakMinutes });
+      today = clocked ? [session({ id: 's0', status: 'closed', clockOut: current.clockIn }), current] : [current];
+      toggleResponse = () => json(200, { ...current, clockOut: at(17, 30), status: 'closed' });
+      renderHome();
+      await userEvent.click(await clockButton('Pointer mon départ'));
+      await waitFor(() => expect(calls('POST', '/clocks')).toHaveLength(1));
+      expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    });
   });
 
   it('sends a single request when the button is clicked twice', async () => {

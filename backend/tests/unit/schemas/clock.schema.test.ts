@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clockSummaryQuerySchema, correctClockSchema, MAX_REASON_LENGTH } from '../../../src/schemas/clock.schema';
+import { clockSummaryQuerySchema, correctClockSchema, toggleClockSchema, MAX_REASON_LENGTH } from '../../../src/schemas/clock.schema';
 
 const valid = {
   clockIn: '2026-10-05T07:00:00Z',
@@ -13,7 +13,20 @@ const failingFields = (input: unknown) => {
   return result.success ? [] : result.error.issues.map(issue => issue.path.join('.'));
 };
 
+describe('toggleClockSchema', () => {
+  it('accepts no body or an answer, and drops a time sent by the client', () => {
+    expect(toggleClockSchema.parse(undefined)).toBeUndefined();
+    expect(toggleClockSchema.parse({ breakTaken: false, clockOut: 'x' })).toEqual({ breakTaken: false });
+    expect(toggleClockSchema.safeParse({ breakTaken: 'non' }).success).toBe(false);
+  });
+});
+
 describe('correctClockSchema', () => {
+  it('accepts the break answer, optional', () => {
+    expect(correctClockSchema.safeParse({ ...valid, breakTaken: false }).success).toBe(true);
+    expect(correctClockSchema.safeParse({ ...valid, breakTaken: 'oui' }).success).toBe(false);
+  });
+
   it('parses the dates into Date objects and trims the reason', () => {
     const data = correctClockSchema.parse({ ...valid, reason: '  Oubli  ' });
     expect(data).toEqual({

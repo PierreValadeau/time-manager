@@ -12,6 +12,8 @@ export type Session = {
   clockOut: string | null;
   // Only set on a closed session
   workedMinutes: number | null;
+  breakMinutes: number;
+  breakSkipped: boolean;
   status: SessionStatus;
 };
 
@@ -45,18 +47,23 @@ export function useDaySessions(day: string) {
   return useQuery({
     queryKey: [...MY_CLOCKS_KEY, 'day', day],
     queryFn: () =>
-      api.get<Paginated<Session>>(`/users/me/clocks?from=${day}&to=${day}&limit=${DAY_SESSIONS_LIMIT}`),
+      api.get<Paginated<Session>>(
+        `/users/me/clocks?from=${day}&to=${day}&limit=${DAY_SESSIONS_LIMIT}`
+      ),
     // The API lists the most recent first
-    select: (page) => page.data.toReversed(),
+    select: page => page.data.toReversed(),
   });
 }
 
 // POST /clocks toggles: clock-in without an open session, clock-out otherwise.
 // Refreshes the state even on failure: a 409 means another request changed it
+// Only read when clocking out: the answer to "Avez-vous pris votre pause ?"
+export type ToggleBody = { breakTaken: boolean };
+
 export function useToggleClock() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post<Session>('/clocks'),
+    mutationFn: (body: ToggleBody | void) => api.post<Session>('/clocks', body ?? undefined),
     onSettled: () => queryClient.invalidateQueries({ queryKey: MY_CLOCKS_KEY }),
   });
 }
