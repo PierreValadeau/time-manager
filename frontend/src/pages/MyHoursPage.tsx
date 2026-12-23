@@ -13,6 +13,7 @@ import {
   isPeriodPreset,
   lastDays,
   parseDay,
+  presetLabel,
   rangeFor,
   weekRange,
   type DateRange,
@@ -69,7 +70,7 @@ function periodLabel(preset: PeriodPreset, shown: DateRange, now: Date): string 
     return range.from === shown.from && range.to === shown.to;
   };
   const match = matches(preset) ? preset : PERIOD_PRESETS.find(p => matches(p.value))?.value;
-  const label = PERIOD_PRESETS.find(p => p.value === match)?.label.toLowerCase();
+  const label = match && presetLabel(match);
   return (
     label ??
     `du ${rowDayFormat.format(parseDay(shown.from))} au ${rowDayFormat.format(parseDay(shown.to))}`

@@ -5,7 +5,6 @@ import { LOGIN_PATH } from '../auth/guards';
 import AuthLayout from '../components/AuthLayout';
 import { Alert, Button, RequiredFieldsNote, TextField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
-import { APP_NAME } from '../lib/page-title';
 import { INVALID_PASSWORD_MESSAGE, newPasswordError } from '../lib/validation';
 import { FORGOT_PASSWORD_PATH } from './LoginPage';
 
@@ -61,11 +60,6 @@ function ResetPasswordPage() {
   useEffect(() => {
     if (token && view !== 'form') titleRef.current?.focus();
   }, [token, view]);
-
-  // The tab follows the heading: runs after AuthLayout has set the route title (WCAG 2.4.2)
-  useEffect(() => {
-    if (view === 'expired') document.title = `${EXPIRED_TITLE} · ${APP_NAME}`;
-  }, [view]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

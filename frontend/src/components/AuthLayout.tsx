@@ -26,7 +26,7 @@ type AuthLayoutProps = {
 
 // Shared frame of the signed-out pages: brand, title, intro and decorative clock
 function AuthLayout({ title, intro, titleRef, children }: AuthLayoutProps) {
-  const routeTitle = usePageTitle();
+  const pageTitle = usePageTitle(title);
   const time = useCurrentTime();
   const ownTitleRef = useRef<HTMLHeadingElement>(null);
   const headingRef = titleRef ?? ownTitleRef;
@@ -44,7 +44,7 @@ function AuthLayout({ title, intro, titleRef, children }: AuthLayoutProps) {
 
         <div className="auth-intro">
           <h1 ref={headingRef} tabIndex={-1}>
-            {title ?? routeTitle}
+            {pageTitle}
           </h1>
           {intro && <p className="text-muted">{intro}</p>}
         </div>

@@ -9,19 +9,22 @@ export const LOGIN_PATH = '/connexion';
 // Where the login page sends the user back once signed in
 export type LoginLocationState = { from?: string };
 
+// Shown while the session is checked, by the guards and by the login page
+export function SessionCheckScreen() {
+  return (
+    <main className="auth-screen">
+      <h1 className="visually-hidden">{APP_NAME}</h1>
+      <p role="status">Chargement de votre session…</p>
+    </main>
+  );
+}
+
 // Child routes are only rendered for a signed-in user; visitors go to the login page
 export function RequireAuth() {
   const auth = useAuth();
   const location = useLocation();
 
-  if (auth.status === 'loading') {
-    return (
-      <main className="auth-screen">
-        <h1 className="visually-hidden">{APP_NAME}</h1>
-        <p role="status">Chargement de votre session…</p>
-      </main>
-    );
-  }
+  if (auth.status === 'loading') return <SessionCheckScreen />;
 
   if (auth.status === 'error') {
     return (

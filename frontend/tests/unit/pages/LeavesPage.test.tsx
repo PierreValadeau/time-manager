@@ -179,6 +179,17 @@ describe('LeavesPage, employee', () => {
 });
 
 describe('LeavesPage, manager and admin', () => {
+  it('announces both lists while they load', async () => {
+    role = 'manager';
+    const answer = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes('leaves?') ? new Promise<Response>(() => {}) : answer(url, init),
+    );
+    renderPage();
+    expect(await screen.findByText('Chargement de vos congés…')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('Chargement des congés…')).toHaveAttribute('role', 'status');
+  });
+
   it('approves a leave, which then shows under "Approuvés"', async () => {
     role = 'manager';
     const { container } = renderPage();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appDay, daysBetween, isPeriodPreset, lastDays, parseDay, rangeFor, weekRange } from '../../../src/lib/periods';
+import { appDay, daysBetween, isPeriodPreset, lastDays, parseDay, presetLabel, rangeFor, weekRange } from '../../../src/lib/periods';
 
 // DST cases, in Europe/Paris (see tests/setup.ts)
 const at = (day: string, hours = 12) => {
@@ -98,5 +98,12 @@ describe('isPeriodPreset', () => {
     expect(isPeriodPreset('this-month')).toBe(true);
     expect(isPeriodPreset('last-year')).toBe(false);
     expect(isPeriodPreset(null)).toBe(false);
+  });
+});
+
+describe('presetLabel', () => {
+  it('gives the label in lower case, to read inside a sentence', () => {
+    expect(presetLabel('last-week')).toBe('semaine dernière');
+    expect(presetLabel('last-30-days')).toBe('30 derniers jours');
   });
 });

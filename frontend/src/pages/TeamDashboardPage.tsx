@@ -17,11 +17,11 @@ import { ApiError } from '../lib/api';
 import type { Paginated } from '../lib/clocks';
 import {
   ANOMALY_LOOKBACK_DAYS,
-  PERIOD_PRESETS,
   appDay,
   isPeriodPreset,
   lastDays,
   parseDay,
+  presetLabel,
   rangeFor,
   type PeriodPreset,
 } from '../lib/periods';
@@ -101,12 +101,12 @@ function Indicators({
   teamId,
   from,
   to,
-  periodLabel,
+  preset,
 }: {
   teamId: string;
   from: string;
   to: string;
-  periodLabel: string | undefined;
+  preset: PeriodPreset;
 }) {
   const titleId = useId();
   const summary = useTeamSummary(teamId, from, to);
@@ -162,7 +162,7 @@ function Indicators({
       <h2 id={titleId}>Indicateurs</h2>
       {/* Emptied while a new period loads, so its arrival is announced (WCAG 4.1.3) */}
       <p role="status" className="visually-hidden">
-        {isUpToDate && `Indicateurs affichés : ${periodLabel}`}
+        {isUpToDate && `Indicateurs affichés : ${presetLabel(preset)}`}
       </p>
       {isError && (
         <div className="card">
@@ -331,7 +331,8 @@ function CorrectionForm({
     if (next.clockIn) clockInRef.current?.focus();
     else if (next.clockOut) clockOutRef.current?.focus();
     else if (next.reason) reasonRef.current?.focus();
-    if (!times || next.clockOut || next.reason) return;
+    // Any error stops it, so a future rule on a field cannot be forgotten here
+    if (!times || Object.keys(next).length > 0) return;
     onSubmit(session, {
       ...times,
       reason,
@@ -587,7 +588,7 @@ function TeamDashboard({
         teamId={teamId}
         from={range.from}
         to={range.to}
-        periodLabel={PERIOD_PRESETS.find(p => p.value === preset)?.label}
+        preset={preset}
       />
       <SessionsToCorrect
         page={anomalies.data}

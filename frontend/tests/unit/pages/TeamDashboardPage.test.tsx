@@ -319,7 +319,7 @@ describe('TeamDashboardPage', () => {
     expect(await screen.findByText('Indicateurs affichés : 30 derniers jours')).toHaveAttribute('role', 'status');
 
     await userEvent.click(screen.getByRole('radio', { name: 'Semaine dernière' }));
-    expect(await screen.findByText('Indicateurs affichés : Semaine dernière')).toHaveAttribute('role', 'status');
+    expect(await screen.findByText('Indicateurs affichés : semaine dernière')).toHaveAttribute('role', 'status');
   });
 
   it('checks the times and the reason before sending', async () => {
