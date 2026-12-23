@@ -29,6 +29,9 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
   { name: 'Détail de l’équipe', path: '/equipes/team-1', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Nouvelle équipe', path: '/equipes/nouvelle', session: 'manager', ready: page => page.getByLabel('Nom') },
   { name: 'Modifier l’équipe', path: '/equipes/team-1/modifier', session: 'manager', ready: page => page.getByLabel('Nom') },
+  { name: 'Utilisateurs', path: '/utilisateurs', session: 'manager', ready: page => page.getByRole('table') },
+  { name: 'Nouvel utilisateur', path: '/utilisateurs/nouveau', session: 'admin', ready: page => page.getByLabel('Prénom') },
+  { name: 'Modifier l’utilisateur', path: '/utilisateurs/u1/modifier', session: 'admin', ready: page => page.getByLabel('Prénom') },
   { name: 'Page introuvable', path: '/page-inexistante', session: 'employee' },
 ];
 
@@ -133,6 +136,11 @@ async function mockApi(page: Page, session: Session) {
   await page.route('**/api/v1/users?*', route =>
     route.fulfill({
       json: { data: [{ ...person('u9', 'Nadia'), role: 'manager' }], meta: { page: 1, limit: 100, total: 1 } },
+    }),
+  );
+  await page.route('**/api/v1/users/u1', route =>
+    route.fulfill({
+      json: { ...person('u1', 'Bruno'), email: 'bruno.durand@example.com', phoneNumber: null, role: 'employee' },
     }),
   );
   await page.route('**/api/v1/teams/team-1/summary?*', route =>

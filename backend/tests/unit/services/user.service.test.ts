@@ -567,9 +567,57 @@ describe('updateUser', () => {
       expect(writtenData().role).toBe('manager');
     });
 
-    it('lets the admin demote a manager to employee', async () => {
-      await updateUser(admin, 'other-manager-id', { ...input, role: 'employee' });
-      expect(writtenData().role).toBe('employee');
+    describe('demoting a manager', () => {
+      const countTeamsMock = prisma.team.count as unknown as Mock;
+      const transactionMock = prisma.$transaction as unknown as Mock;
+      const queryRawMock = prisma.$queryRaw as unknown as Mock;
+
+      beforeEach(() => {
+        // Interactive transaction: the callback runs on the same mocked client
+        transactionMock.mockImplementation((fn: (tx: typeof prisma) => unknown) => fn(prisma));
+        queryRawMock.mockImplementation(async (_sql: TemplateStringsArray, id: string) => [{ id }]);
+        countTeamsMock.mockResolvedValue(0);
+      });
+
+      it('lets the admin demote a manager who manages no team, inside a locked transaction', async () => {
+        await updateUser(admin, 'other-manager-id', { ...input, role: 'employee' });
+
+        expect(writtenData().role).toBe('employee');
+        expect(queryRawMock.mock.lastCall![0].join('')).toContain('FOR UPDATE');
+        expect(countTeamsMock).toHaveBeenCalledWith({ where: { managerId: 'other-manager-id' } });
+        // The lock comes before the count, the count before the write
+        expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(countTeamsMock.mock.invocationCallOrder[0]);
+        expect(countTeamsMock.mock.invocationCallOrder[0]).toBeLessThan(updateMock.mock.invocationCallOrder[0]);
+      });
+
+      it('answers 409 on role, without writing, while the manager still manages a team', async () => {
+        countTeamsMock.mockResolvedValue(1);
+
+        await expect(updateUser(admin, 'other-manager-id', { ...input, role: 'employee' })).rejects.toMatchObject({
+          status: 409,
+          code: 'CONFLICT',
+          details: [{ field: 'role', issue: 'manages_team' }],
+        });
+        expect(updateMock).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 when the account was anonymized since the lookup', async () => {
+        queryRawMock.mockResolvedValue([]);
+
+        await expect(updateUser(admin, 'other-manager-id', { ...input, role: 'employee' })).rejects.toMatchObject({
+          status: 404,
+          code: 'NOT_FOUND',
+        });
+        expect(countTeamsMock).not.toHaveBeenCalled();
+        expect(updateMock).not.toHaveBeenCalled();
+      });
+
+      it('skips the transaction when the role of a manager is left unchanged', async () => {
+        await updateUser(admin, 'other-manager-id', { ...input, role: 'manager' });
+
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updatedId()).toBe('other-manager-id');
+      });
     });
 
     it('forbids the admin to change their own role', async () => {
