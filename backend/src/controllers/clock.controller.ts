@@ -5,11 +5,13 @@ import type {
   ClockHistoryQuery,
   ClockSummaryQuery,
   CorrectClockBody,
+  CreateClockBody,
   ToggleClockBody,
 } from '../schemas/clock.schema';
 import {
   authorizeClockRead,
   correctClock,
+  createClock,
   getClockSummary,
   getCurrentSession,
   listSessions,
@@ -47,6 +49,23 @@ export const correctClockHandler: RequestHandler<{ id: string }> = async (req, r
     anomalyThresholdHours()
   );
   res.json(session);
+};
+
+// POST /users/:id/clocks
+export const createClockHandler: RequestHandler<{ id: string }> = async (req, res) => {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée');
+  }
+  // Parsed by validate() with createClockSchema: dates are already Date objects
+  const body = req.body as CreateClockBody;
+  const session = await createClock(
+    req.user,
+    req.params.id,
+    body,
+    new Date(),
+    anomalyThresholdHours()
+  );
+  res.status(201).json(session);
 };
 
 // GET /users/:id/clocks/current

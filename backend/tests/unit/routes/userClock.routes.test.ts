@@ -8,15 +8,20 @@ import { ACCESS_TOKEN_COOKIE, signAccessToken } from '../../../src/lib/jwt';
 import { apiLimiter, USER_LIMIT_PER_MINUTE, userLimiter } from '../../../src/middlewares/rateLimit';
 
 // The real app (middlewares, routes, controllers, services), with the database mocked
-vi.mock('../../../src/lib/prisma', () => ({
-  default: {
+vi.mock('../../../src/lib/prisma', () => {
+  const client = {
     user: { findUnique: vi.fn() },
     teamMember: { findFirst: vi.fn() },
-    clock: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn() },
+    team: { aggregate: vi.fn() },
+    clock: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn() },
     leave: { findMany: vi.fn().mockResolvedValue([]) },
+    $transaction: vi.fn(),
     $queryRaw: vi.fn(),
-  },
-}));
+  };
+  // The transaction runs its callback on the same mocked client
+  client.$transaction.mockImplementation((fn: (tx: typeof client) => unknown) => fn(client));
+  return { default: client };
+});
 
 const findUserMock = prisma.user.findUnique as unknown as Mock;
 const findMembershipMock = prisma.teamMember.findFirst as unknown as Mock;
@@ -24,6 +29,8 @@ const findFirstMock = prisma.clock.findFirst as unknown as Mock;
 const findManyMock = prisma.clock.findMany as unknown as Mock;
 const countMock = prisma.clock.count as unknown as Mock;
 const queryRawMock = prisma.$queryRaw as unknown as Mock;
+const createMock = prisma.clock.create as unknown as Mock;
+const breakMock = prisma.team.aggregate as unknown as Mock;
 
 const SECRET = 'test-secret-that-is-at-least-32-characters';
 const NOW = new Date('2026-10-07T16:00:00Z');
@@ -407,5 +414,121 @@ describe('GET /users/:id/clocks...: rate limiting', () => {
     expect(res.body.error.code).toBe('RATE_LIMITED');
     // Another user keeps their own quota
     expect((await get(bruno, '/users/me/clocks/current')).status).toBe(200);
+  });
+});
+
+describe('POST /users/:id/clocks', () => {
+  const day = {
+    clockIn: '2026-10-06T07:00:00Z',
+    clockOut: '2026-10-06T15:30:00Z',
+    reason: 'Badge oublié toute la journée',
+  };
+
+  const post = async (caller: Caller, id: string, payload: unknown = day) => {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (caller) headers.cookie = `${ACCESS_TOKEN_COOKIE}=${signAccessToken(caller)}`;
+    const res = await fetch(`${baseUrl}/api/v1/users/${id}/clocks`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  beforeEach(() => {
+    findUserMock.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      if (where.id === UNKNOWN) return null;
+      return { role: where.id === ADMIN ? 'admin' : 'employee', deletedAt: null };
+    });
+    queryRawMock.mockResolvedValue([{ id: CAMILLE }]);
+    breakMock.mockResolvedValue({ _min: { breakMinutes: 60 } });
+    createMock.mockImplementation(async ({ data }) => ({
+      ...dbClock('new-id', day.clockIn),
+      ...data,
+    }));
+  });
+
+  it('answers 401 without session', async () => {
+    const res = await post(null, CAMILLE);
+    expect(res.status).toBe(401);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 to an employee, without any lookup, even on their own account', async () => {
+    for (const id of [CAMILLE, 'me', UNKNOWN]) {
+      const res = await post(camille, id);
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    }
+    expect(findUserMock).not.toHaveBeenCalled();
+  });
+
+  it('lets the manager of the employee create a past day: 201 with the session', async () => {
+    const res = await post(nadia, CAMILLE, { ...day, breakTaken: true });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({
+      id: 'new-id',
+      userId: CAMILLE,
+      clockIn: '2026-10-06T07:00:00.000Z',
+      clockOut: '2026-10-06T15:30:00.000Z',
+      workedMinutes: 510,
+      breakMinutes: 60,
+      breakSkipped: false,
+      status: 'closed',
+    });
+    expect(createMock.mock.calls[0][0].data).toMatchObject({
+      correctedById: NADIA,
+      correctionReason: day.reason,
+    });
+  });
+
+  it('answers 403 to a manager outside the teams of the employee', async () => {
+    const res = await post(nadia, BRUNO);
+    expect(res.status).toBe(403);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('lets the admin create a day for any employee', async () => {
+    expect((await post(admin, BRUNO)).status).toBe(201);
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    const res = await post(nadia, UNKNOWN);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it.each([
+    ['without reason', { clockIn: day.clockIn, clockOut: day.clockOut }, 'reason'],
+    ['without departure', { ...day, clockOut: null }, 'clockOut'],
+    ['with a departure before the arrival', { ...day, clockOut: '2026-10-06T06:00:00Z' }, 'clockOut'],
+    ['with a break answer that is not a boolean', { ...day, breakTaken: 'non' }, 'breakTaken'],
+  ])('answers 400 %s, before any lookup', async (_case, payload, field) => {
+    const res = await post(nadia, CAMILLE, payload);
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([expect.objectContaining({ field })]);
+    expect(findUserMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 when the departure is in the future (server time)', async () => {
+    const res = await post(nadia, CAMILLE, {
+      ...day,
+      clockIn: '2026-10-07T08:00:00Z',
+      clockOut: '2026-10-07T16:00:01Z',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([{ field: 'clockOut', issue: 'too_big' }]);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when the day overlaps a session of the employee', async () => {
+    findFirstMock.mockResolvedValue({ id: 'other-clock' });
+
+    const res = await post(nadia, CAMILLE);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(createMock).not.toHaveBeenCalled();
   });
 });

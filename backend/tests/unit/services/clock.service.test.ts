@@ -6,6 +6,7 @@ import {
   authorizeClockRead,
   clockInRange,
   correctClock,
+  createClock,
   getClockSummary,
   listSessions,
   toggleClock,
@@ -513,5 +514,161 @@ describe('correctClock', () => {
     const session = await correctClock(MANAGER, 'clock-id', long, NOW, 14);
 
     expect(session).toMatchObject({ status: 'closed', workedMinutes: 900 });
+  });
+});
+
+describe('createClock', () => {
+  const MANAGER = { id: 'manager-id', role: 'manager' as const };
+  const ADMIN = { id: 'admin-id', role: 'admin' as const };
+  const body = {
+    clockIn: new Date('2026-10-06T07:00:00Z'),
+    clockOut: new Date('2026-10-06T15:30:00Z'),
+    reason: 'Badge oublié toute la journée',
+  };
+
+  beforeEach(() => {
+    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: null });
+    findMembershipMock.mockResolvedValue({ teamId: 'team-id' });
+    findFirstMock.mockResolvedValue(null);
+    queryRawMock.mockResolvedValue([{ id: USER_ID }]);
+    breakMock.mockResolvedValue({ _min: { breakMinutes: null } });
+    createMock.mockImplementation(({ data }) =>
+      Promise.resolve({ ...clock('2026-10-06T07:00:00Z'), id: 'new-id', ...data })
+    );
+  });
+
+  it('creates a closed session traced like a correction, and returns it', async () => {
+    const session = await createClock(MANAGER, USER_ID, body, NOW, 14);
+
+    expect(createMock).toHaveBeenCalledWith({
+      data: {
+        userId: USER_ID,
+        clockIn: body.clockIn,
+        clockOut: body.clockOut,
+        correctedById: 'manager-id',
+        correctionReason: body.reason,
+        breakMinutes: 0,
+        breakSkipped: false,
+      },
+    });
+    expect(session).toEqual({
+      id: 'new-id',
+      userId: USER_ID,
+      clockIn: body.clockIn,
+      clockOut: body.clockOut,
+      workedMinutes: 510,
+      breakMinutes: 0,
+      breakSkipped: false,
+      status: 'closed',
+    });
+  });
+
+  it("records the shortest break of the employee's teams and the break answer", async () => {
+    breakMock.mockResolvedValue({ _min: { breakMinutes: 45 } });
+
+    await createClock(MANAGER, USER_ID, { ...body, breakTaken: false }, NOW, 14);
+
+    expect(breakMock).toHaveBeenCalledWith({
+      where: { members: { some: { userId: USER_ID } } },
+      _min: { breakMinutes: true },
+    });
+    expect(createMock.mock.calls[0][0].data).toMatchObject({ breakMinutes: 45, breakSkipped: true });
+  });
+
+  it.each([
+    ['unknown', null],
+    ['anonymized', { role: 'employee', deletedAt: new Date('2026-10-01T00:00:00Z') }],
+  ])('answers 404 for an %s user, before any scope check', async (_case, user) => {
+    findUserMock.mockResolvedValue(user);
+
+    await expect(createClock(MANAGER, USER_ID, body, NOW, 14)).rejects.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+    });
+    expect(findMembershipMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 when the user is anonymized between the check and the lock', async () => {
+    queryRawMock.mockResolvedValue([]);
+
+    await expect(createClock(MANAGER, USER_ID, body, NOW, 14)).rejects.toMatchObject({ status: 404 });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 to a manager outside the teams of the employee', async () => {
+    findMembershipMock.mockResolvedValue(null);
+
+    await expect(createClock(MANAGER, USER_ID, body, NOW, 14)).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+    });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 to an employee, as a second line behind requireRole', async () => {
+    await expect(
+      createClock({ id: 'other-id', role: 'employee' }, USER_ID, body, NOW, 14)
+    ).rejects.toMatchObject({ status: 403 });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('lets a manager add a day of their own through "me", without a team lookup', async () => {
+    findUserMock.mockResolvedValue({ role: 'manager', deletedAt: null });
+
+    const session = await createClock(MANAGER, 'me', body, NOW, 14);
+
+    expect(findUserMock).toHaveBeenCalledWith({
+      where: { id: 'manager-id' },
+      select: { role: true, deletedAt: true },
+    });
+    expect(findMembershipMock).not.toHaveBeenCalled();
+    expect(session.userId).toBe('manager-id');
+  });
+
+  it('lets the admin add a day to anyone but an admin, who never clocks', async () => {
+    await createClock(ADMIN, USER_ID, body, NOW, 14);
+    expect(createMock.mock.calls[0][0].data.correctedById).toBe('admin-id');
+
+    findUserMock.mockResolvedValue({ role: 'admin', deletedAt: null });
+    await expect(createClock(ADMIN, 'me', body, NOW, 14)).rejects.toMatchObject({ status: 403 });
+    expect(createMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a clockOut in the future with a 400 on clockOut', async () => {
+    const future = { ...body, clockIn: new Date('2026-10-07T08:00:00Z'), clockOut: new Date('2026-10-07T16:00:01Z') };
+
+    await expect(createClock(MANAGER, USER_ID, future, NOW, 14)).rejects.toMatchObject({
+      status: 400,
+      details: [{ field: 'clockOut', issue: 'too_big' }],
+    });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('locks the employee, then looks for any session overlapping [clockIn, clockOut)', async () => {
+    await createClock(MANAGER, USER_ID, body, NOW, 14);
+
+    expect(queryRawMock.mock.calls[0].slice(1)).toEqual([USER_ID]);
+    expect(queryRawMock.mock.calls[0][0].join('')).toContain('FOR NO KEY UPDATE');
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        userId: USER_ID,
+        id: { not: undefined },
+        clockIn: { lt: body.clockOut },
+        OR: [{ clockOut: null }, { clockOut: { gt: body.clockIn } }],
+      },
+      select: { id: true },
+    });
+    expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(findFirstMock.mock.invocationCallOrder[0]);
+  });
+
+  it('answers 409 when the new session would overlap another one', async () => {
+    findFirstMock.mockResolvedValue({ id: 'other-clock' });
+
+    await expect(createClock(MANAGER, USER_ID, body, NOW, 14)).rejects.toMatchObject({
+      status: 409,
+      code: 'CONFLICT',
+    });
+    expect(createMock).not.toHaveBeenCalled();
   });
 });

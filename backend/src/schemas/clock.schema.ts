@@ -80,6 +80,11 @@ export const correctClockSchema = z
 
 export type CorrectClockBody = z.infer<typeof correctClockSchema>;
 
+// POST /users/:id/clocks: a whole past session, same fields and rules as a correction
+export const createClockSchema = correctClockSchema;
+
+export type CreateClockBody = z.infer<typeof createClockSchema>;
+
 // POST /clocks: no time ever comes from the client, unknown fields are dropped
 export const toggleClockSchema = z
   .object({
