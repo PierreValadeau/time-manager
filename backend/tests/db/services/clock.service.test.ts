@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
 import { sessionStatus, type SessionStatus } from '../../../src/services/hours.service';
-import { correctClock, getClockSummary, listSessions, toggleClock } from '../../../src/services/clock.service';
+import {
+  correctClock,
+  createClock,
+  getClockSummary,
+  listSessions,
+  toggleClock,
+} from '../../../src/services/clock.service';
 
 const THRESHOLD_HOURS = 14;
 let userId: string;
@@ -356,5 +362,105 @@ describe('break answer (PostgreSQL)', () => {
     // Absent: the answer is kept
     await correctClock(caller, session.id, times, now, THRESHOLD_HOURS);
     expect(await total()).toBe(390);
+  });
+});
+
+describe('createClock (PostgreSQL)', () => {
+  const NOW = new Date('2026-10-07T16:00:00Z');
+  let manager: { id: string; role: 'manager' };
+  const day = {
+    clockIn: new Date('2026-10-05T07:00:00Z'),
+    clockOut: new Date('2026-10-05T15:00:00Z'),
+    reason: 'Badge oublié toute la journée',
+  };
+  const summaryOf = (from: string, to = from) =>
+    getClockSummary(
+      userId,
+      { from, to, groupBy: 'day' },
+      { now: NOW, anomalyThresholdHours: THRESHOLD_HOURS, timezone: 'Europe/Paris' }
+    );
+
+  beforeEach(async () => {
+    const nadia = await prisma.user.create({
+      data: { firstName: 'Nadia', lastName: 'Benali', email: 'nadia.benali@trinity.com', role: 'manager' },
+    });
+    await prisma.team.create({
+      data: { name: 'Support N1', managerId: nadia.id, breakMinutes: 60, members: { create: { userId } } },
+    });
+    manager = { id: nadia.id, role: 'manager' };
+  });
+
+  it('stores a traced day, counted with the break of the team', async () => {
+    const session = await createClock(manager, userId, day, NOW, THRESHOLD_HOURS);
+
+    expect(session).toMatchObject({ status: 'closed', workedMinutes: 480, breakMinutes: 60 });
+    expect(await prisma.clock.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({
+      userId,
+      correctedById: manager.id,
+      correctionReason: day.reason,
+      breakSkipped: false,
+    });
+    expect((await summaryOf('2026-10-05')).totalMinutes).toBe(420);
+  });
+
+  it('takes nothing off a day declared without break', async () => {
+    await createClock(manager, userId, { ...day, breakTaken: false }, NOW, THRESHOLD_HOURS);
+    expect((await summaryOf('2026-10-05')).totalMinutes).toBe(480);
+  });
+
+  it('answers 409 against a closed session, and accepts a day that touches it', async () => {
+    await createClock(manager, userId, day, NOW, THRESHOLD_HOURS);
+
+    await expect(
+      createClock(manager, userId, { ...day, clockIn: new Date('2026-10-05T14:59:00Z'), clockOut: new Date('2026-10-05T18:00:00Z') }, NOW, THRESHOLD_HOURS)
+    ).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    await createClock(manager, userId, { ...day, clockIn: day.clockOut, clockOut: new Date('2026-10-05T18:00:00Z') }, NOW, THRESHOLD_HOURS);
+
+    expect(await prisma.clock.count({ where: { userId } })).toBe(2);
+  });
+
+  it('answers 409 after the start of an open session, which runs until further notice', async () => {
+    await toggleClock(userId, new Date('2026-10-06T07:00:00Z'), THRESHOLD_HOURS);
+
+    await expect(
+      createClock(manager, userId, { ...day, clockIn: new Date('2026-10-07T07:00:00Z'), clockOut: new Date('2026-10-07T12:00:00Z') }, NOW, THRESHOLD_HOURS)
+    ).rejects.toMatchObject({ status: 409 });
+    // The day before is free
+    await createClock(manager, userId, day, NOW, THRESHOLD_HOURS);
+    expect(await prisma.clock.count({ where: { userId } })).toBe(2);
+  });
+
+  it('answers 404 for an anonymized employee', async () => {
+    await prisma.user.update({ where: { id: userId }, data: { deletedAt: NOW } });
+
+    await expect(createClock(manager, userId, day, NOW, THRESHOLD_HOURS)).rejects.toMatchObject({ status: 404 });
+    expect(await prisma.clock.count()).toBe(0);
+  });
+
+  it('never lets two concurrent creations of the same day both pass', async () => {
+    const results = await Promise.allSettled([
+      createClock(manager, userId, day, NOW, THRESHOLD_HOURS),
+      createClock(manager, userId, day, NOW, THRESHOLD_HOURS),
+    ]);
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(r => r.status === 'rejected');
+    expect(rejected?.status === 'rejected' && rejected.reason).toMatchObject({ status: 409 });
+    expect(await prisma.clock.count({ where: { userId } })).toBe(1);
+  });
+
+  it('serializes with a correction of the same employee', async () => {
+    const evening = await prisma.clock.create({
+      data: { userId, clockIn: new Date('2026-10-05T18:00:00Z'), clockOut: new Date('2026-10-05T20:00:00Z') },
+    });
+
+    const results = await Promise.allSettled([
+      createClock(manager, userId, day, NOW, THRESHOLD_HOURS),
+      correctClock(manager, evening.id, day, NOW, THRESHOLD_HOURS),
+    ]);
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(r => r.status === 'rejected');
+    expect(rejected?.status === 'rejected' && rejected.reason).toMatchObject({ status: 409 });
   });
 });

@@ -6,6 +6,7 @@ import type {
   ClockHistoryQuery,
   ClockSummaryQuery,
   CorrectClockBody,
+  CreateClockBody,
 } from '../schemas/clock.schema';
 import {
   AUTO_BREAK_THRESHOLD_MINUTES,
@@ -49,6 +50,16 @@ export function toSessionDto(clock: Clock, now: Date, anomalyThresholdHours: num
 
 const concurrentClock = () =>
   new AppError(409, 'CONFLICT', 'Un pointage est déjà en cours de traitement, réessayez');
+
+// Several teams: the shortest break; a team without one is ignored. Read when the
+// session is created, so a later change of the team never rewrites a past day
+async function teamBreakMinutes(tx: Prisma.TransactionClient, userId: string): Promise<number> {
+  const { _min } = await tx.team.aggregate({
+    where: { members: { some: { userId } } },
+    _min: { breakMinutes: true },
+  });
+  return _min.breakMinutes ?? 0;
+}
 
 // POST /clocks: clock in without an open session, clock out otherwise.
 // breakTaken: the answer to "Avez-vous pris votre pause ?", only read when clocking out
@@ -97,13 +108,8 @@ export async function toggleClock(
       // until a manager corrects it (PUT /clocks/:id)
       if (open) await close(open);
 
-      // Several teams: the shortest break; a team without one is ignored
-      const { _min } = await tx.team.aggregate({
-        where: { members: { some: { userId } } },
-        _min: { breakMinutes: true },
-      });
       const created = await tx.clock.create({
-        data: { userId, clockIn: now, breakMinutes: _min.breakMinutes ?? 0 },
+        data: { userId, clockIn: now, breakMinutes: await teamBreakMinutes(tx, userId) },
       });
       return { action: 'clockIn', session: toSessionDto(created, now, anomalyThresholdHours) };
     });
@@ -268,6 +274,38 @@ export async function getClockSummary(
   return { userId, from, to, groupBy, daysOff, ...summary };
 }
 
+// Only a past session is written by hand: clockOut > clockIn, so clockIn is past too
+function assertPast(clockOut: Date, now: Date): void {
+  if (clockOut > now) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Le champ clockOut est invalide', [
+      { field: 'clockOut', issue: 'too_big' },
+    ]);
+  }
+}
+
+// Sessions are [clockIn, clockOut): touching sessions do not overlap, an open session
+// runs until further notice. The caller has locked the employee first
+async function assertNoOverlap(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  clockIn: Date,
+  clockOut: Date,
+  exceptId?: string
+): Promise<void> {
+  const overlapping = await tx.clock.findFirst({
+    where: {
+      userId,
+      id: { not: exceptId },
+      clockIn: { lt: clockOut },
+      OR: [{ clockOut: null }, { clockOut: { gt: clockIn } }],
+    },
+    select: { id: true },
+  });
+  if (overlapping) {
+    throw new AppError(409, 'CONFLICT', 'La session chevauche une autre session de ce salarié');
+  }
+}
+
 // PUT /clocks/:id: a manager of the employee, the manager themselves, or the admin rewrites a session.
 // The route already refused employees (requireRole), so no lookup is made for them.
 export async function correctClock(
@@ -292,32 +330,13 @@ export async function correctClock(
   if (!ownManagerSession && !(await isManagerOfEmployee(caller, existing.userId)))
     throw forbidden();
 
-  // Only a past session can be corrected: clockOut > clockIn, so clockIn is past too
-  if (clockOut > now) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'Le champ clockOut est invalide', [
-      { field: 'clockOut', issue: 'too_big' },
-    ]);
-  }
+  assertPast(clockOut, now);
 
   const updated = await prisma.$transaction(async tx => {
     // Locks the employee: two corrections of the same employee cannot both pass the
     // overlap check below and then overlap each other
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${existing.userId}::uuid FOR UPDATE`;
-
-    // Sessions are [clockIn, clockOut): touching sessions do not overlap, an open session
-    // runs until further notice
-    const overlapping = await tx.clock.findFirst({
-      where: {
-        userId: existing.userId,
-        id: { not: clockId },
-        clockIn: { lt: clockOut },
-        OR: [{ clockOut: null }, { clockOut: { gt: clockIn } }],
-      },
-      select: { id: true },
-    });
-    if (overlapping) {
-      throw new AppError(409, 'CONFLICT', 'La session chevauche une autre session de ce salarié');
-    }
+    await assertNoOverlap(tx, existing.userId, clockIn, clockOut, clockId);
 
     // A concurrent POST /clocks closing this session waits for this UPDATE, then matches
     // no open session and answers 409 (see toggleClock)
@@ -335,4 +354,57 @@ export async function correctClock(
 
   // correctedById is set: the session leaves the anomaly state, even beyond the threshold
   return toSessionDto(updated, now, anomalyThresholdHours);
+}
+
+const userNotFound = () => new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+
+// POST /users/:id/clocks: same callers as PUT /clocks/:id, for a day the employee never clocked.
+// Traced like a correction (corrected_by, correction_reason)
+export async function createClock(
+  caller: Caller,
+  id: string,
+  body: CreateClockBody,
+  now: Date,
+  anomalyThresholdHours: number
+): Promise<SessionDto> {
+  const { clockIn, clockOut, reason, breakTaken } = body;
+  const userId = resolveUserId(caller, id);
+
+  // An unknown or anonymized user is a 404, before any scope check (same order as correctClock)
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) throw userNotFound();
+
+  // The admin never clocks, so no session is created for them
+  if (user.role === 'admin') throw forbidden();
+  const ownManagerSession = caller.role === 'manager' && isSelf(caller, userId);
+  if (!ownManagerSession && !(await isManagerOfEmployee(caller, userId))) throw forbidden();
+
+  assertPast(clockOut, now);
+
+  const created = await prisma.$transaction(async tx => {
+    // NO KEY UPDATE, like the leaves: it does not block the KEY SHARE lock of the INSERT
+    // on clocks, and waits for an anonymization in progress
+    const [owner] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR NO KEY UPDATE`;
+    if (!owner) throw userNotFound();
+    await assertNoOverlap(tx, userId, clockIn, clockOut);
+
+    // Same break as a clock-in made today
+    return tx.clock.create({
+      data: {
+        userId,
+        clockIn,
+        clockOut,
+        correctedById: caller.id,
+        correctionReason: reason,
+        breakMinutes: await teamBreakMinutes(tx, userId),
+        breakSkipped: breakTaken === false,
+      },
+    });
+  });
+
+  return toSessionDto(created, now, anomalyThresholdHours);
 }

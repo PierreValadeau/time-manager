@@ -1,5 +1,13 @@
 import { WarningCircleIcon } from '@phosphor-icons/react';
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useSearchParams } from 'react-router';
 import { useCurrentUser } from '../auth/auth-context';
 import PeriodPicker from '../components/PeriodPicker';
@@ -32,14 +40,17 @@ import {
   sessionLabel,
   toLocalInput,
   useCorrectSession,
+  useCreateSession,
   useManagedTeams,
   useTeamAnomalies,
   useTeamReport,
   useTeamSummary,
   type Correction,
+  type NewDay,
   type TeamSession,
   type TeamSummary,
 } from '../lib/team';
+import { useTeam } from '../lib/team-management';
 import { formatDuration, useNow } from '../lib/time';
 import './TeamDashboardPage.css';
 
@@ -273,37 +284,62 @@ function AnomalyBanner({
   );
 }
 
-function correctionError(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'La correction a échoué. Réessayez.';
+// Same messages for a correction and a new day; fallback when the API gives none to show
+function sessionError(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'VALIDATION_ERROR' && error.details?.some(d => d.field === 'clockOut'))
     return 'Le départ doit être après l’arrivée et ne peut pas être dans le futur.';
   if ([403, 404, 409, 429].includes(error.status)) return error.message;
-  return 'La correction a échoué. Réessayez.';
+  return fallback;
 }
+
+const correctionError = (error: unknown) =>
+  sessionError(error, 'La correction a échoué. Réessayez.');
+const newDayError = (error: unknown) =>
+  sessionError(error, 'L’ajout de la journée a échoué. Réessayez.');
 
 type CorrectionState = ReturnType<typeof useCorrectSession>;
 type SubmitCorrection = (session: TeamSession, correction: Correction) => void;
+type CreateState = ReturnType<typeof useCreateSession>;
 
-function CorrectionForm({
-  session,
+// Times, break and reason of a session: shared by the correction and the new day
+function SessionForm({
   id,
-  correct,
+  initial,
+  breakMinutes,
+  pending,
+  error,
+  submitLabel,
+  missingReason,
+  children,
+  validateExtra,
   onSubmit,
   onCancel,
 }: {
-  session: TeamSession;
   id: string;
-  correct: CorrectionState;
-  onSubmit: SubmitCorrection;
+  initial?: { clockIn: string; clockOut: string | null; breakSkipped: boolean };
+  breakMinutes: number;
+  pending: boolean;
+  error: string | false;
+  submitLabel: string;
+  missingReason: string;
+  children?: ReactNode;
+  // Checks the extra fields first: shows their errors, focuses the first invalid one
+  validateExtra?: () => boolean;
+  onSubmit: (values: Correction) => void;
   onCancel: () => void;
 }) {
-  const [clockIn, setClockIn] = useState(toLocalInput(session.clockIn));
-  const [clockOut, setClockOut] = useState(session.clockOut ? toLocalInput(session.clockOut) : '');
+  const originalIn = initial?.clockIn ?? null;
+  const originalOut = initial?.clockOut ?? null;
+  const [clockIn, setClockIn] = useState(originalIn ? toLocalInput(originalIn) : '');
+  const [clockOut, setClockOut] = useState(originalOut ? toLocalInput(originalOut) : '');
   const [reason, setReason] = useState('');
-  const [withoutBreak, setWithoutBreak] = useState(session.breakSkipped);
+  const [withoutBreak, setWithoutBreak] = useState(initial?.breakSkipped ?? false);
   const breakCheckboxId = useId();
   const breakHintId = useId();
-  const [errors, setErrors] = useState<{ clockIn?: string; clockOut?: string; reason?: string }>({});
+  const [errors, setErrors] = useState<{ clockIn?: string; clockOut?: string; reason?: string }>(
+    {}
+  );
   const clockInRef = useRef<HTMLInputElement>(null);
   const clockOutRef = useRef<HTMLInputElement>(null);
   const reasonRef = useRef<HTMLInputElement>(null);
@@ -311,13 +347,13 @@ function CorrectionForm({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (correct.isPending) return;
+    if (pending) return;
     // Same rules as the API, checked first for a precise message
     const next: typeof errors = {};
     const times = clockIn &&
       clockOut && {
-        clockIn: editedInstant(clockIn, session.clockIn),
-        clockOut: editedInstant(clockOut, session.clockOut),
+        clockIn: editedInstant(clockIn, originalIn),
+        clockOut: editedInstant(clockOut, originalOut),
       };
     if (!clockIn) next.clockIn = 'Renseignez l’arrivée.';
     if (!clockOut) next.clockOut = 'Renseignez le départ.';
@@ -325,25 +361,29 @@ function CorrectionForm({
       next.clockOut = 'Le départ doit être après l’arrivée.';
     else if (times && Date.parse(times.clockOut) > Date.now())
       next.clockOut = 'Le départ ne peut pas être dans le futur.';
-    if (!reason.trim()) next.reason = 'Indiquez le motif de la correction.';
+    if (!reason.trim()) next.reason = missingReason;
     setErrors(next);
     // Focus the first invalid field so its error is read out (WCAG 3.3.1)
-    if (next.clockIn) clockInRef.current?.focus();
+    const extraValid = validateExtra?.() ?? true;
+    if (!extraValid) {
+      // validateExtra has focused its field
+    } else if (next.clockIn) clockInRef.current?.focus();
     else if (next.clockOut) clockOutRef.current?.focus();
     else if (next.reason) reasonRef.current?.focus();
     // Any error stops it, so a future rule on a field cannot be forgotten here
-    if (!times || Object.keys(next).length > 0) return;
-    onSubmit(session, {
+    if (!times || !extraValid || Object.keys(next).length > 0) return;
+    onSubmit({
       ...times,
       reason,
       // Without a team break, there is nothing to answer
-      ...(session.breakMinutes > 0 && { breakTaken: !withoutBreak }),
+      ...(breakMinutes > 0 && { breakTaken: !withoutBreak }),
     });
   };
 
   return (
     <form id={id} className="team-correction" onSubmit={handleSubmit} noValidate>
       <RequiredFieldsNote />
+      {children}
       <div className="team-correction-times">
         <TextField
           ref={clockInRef}
@@ -366,7 +406,7 @@ function CorrectionForm({
           onChange={event => setClockOut(event.target.value)}
         />
       </div>
-      {session.breakMinutes > 0 && (
+      {breakMinutes > 0 && (
         <div className="team-checkbox">
           <input
             id={breakCheckboxId}
@@ -378,7 +418,7 @@ function CorrectionForm({
           <div>
             <label htmlFor={breakCheckboxId}>
               Journée travaillée sans pause : ne pas déduire la pause de{' '}
-              {formatDuration(session.breakMinutes)}
+              {formatDuration(breakMinutes)}
             </label>
             <p id={breakHintId} className="field-hint">
               Utile seulement pour une journée de plus de 6 h pointée en une fois.
@@ -396,20 +436,48 @@ function CorrectionForm({
         value={reason}
         onChange={event => setReason(event.target.value)}
       />
-      <Alert tone="error">
-        {correct.isError &&
-          correct.variables.session.id === session.id &&
-          correctionError(correct.error)}
-      </Alert>
+      <Alert tone="error">{error}</Alert>
       <div className="team-correction-actions">
-        <Button type="submit" loading={correct.isPending}>
-          Enregistrer la correction
+        <Button type="submit" loading={pending}>
+          {submitLabel}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
           Annuler
         </Button>
       </div>
     </form>
+  );
+}
+
+function CorrectionForm({
+  session,
+  id,
+  correct,
+  onSubmit,
+  onCancel,
+}: {
+  session: TeamSession;
+  id: string;
+  correct: CorrectionState;
+  onSubmit: SubmitCorrection;
+  onCancel: () => void;
+}) {
+  return (
+    <SessionForm
+      id={id}
+      initial={session}
+      breakMinutes={session.breakMinutes}
+      pending={correct.isPending}
+      error={
+        correct.isError &&
+        correct.variables.session.id === session.id &&
+        correctionError(correct.error)
+      }
+      submitLabel="Enregistrer la correction"
+      missingReason="Indiquez le motif de la correction."
+      onSubmit={correction => onSubmit(session, correction)}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -543,18 +611,154 @@ function SessionsToCorrect({
   );
 }
 
+// The members and the break come from GET /teams/:id, loaded only when the form opens
+function NewDayForm({
+  teamId,
+  id,
+  create,
+  onSubmit,
+  onCancel,
+}: {
+  teamId: string;
+  id: string;
+  create: CreateState;
+  onSubmit: (newDay: NewDay) => void;
+  onCancel: () => void;
+}) {
+  const team = useTeam(teamId);
+  // Empty at first: a day traced to the manager's name must not go to a member picked by default
+  const [memberId, setMemberId] = useState('');
+  const [memberError, setMemberError] = useState<string>();
+  const memberRef = useRef<HTMLSelectElement>(null);
+
+  if (!team.data) {
+    return team.isError ? (
+      <LoadError
+        message="Impossible de charger les membres."
+        hasData={false}
+        onRetry={() => void team.refetch()}
+      />
+    ) : (
+      <p role="status" className="text-muted">
+        Chargement des membres…
+      </p>
+    );
+  }
+  const { members } = team.data;
+  if (members.length === 0) return <p className="text-muted">Cette équipe n’a aucun membre.</p>;
+  const member = members.find(m => m.id === memberId);
+  const validateMember = () => {
+    setMemberError(member ? undefined : 'Choisissez un membre.');
+    if (!member) memberRef.current?.focus();
+    return Boolean(member);
+  };
+
+  return (
+    <SessionForm
+      id={id}
+      // The API takes the shortest break of the member's teams: usually this one
+      breakMinutes={team.data.breakMinutes ?? 0}
+      pending={create.isPending}
+      error={create.isError && create.variables.teamId === teamId && newDayError(create.error)}
+      submitLabel="Ajouter la journée"
+      missingReason="Indiquez le motif de l’ajout."
+      validateExtra={validateMember}
+      onSubmit={day => member && onSubmit({ teamId, member, day })}
+      onCancel={onCancel}
+    >
+      <SelectField
+        ref={memberRef}
+        label="Membre"
+        required
+        value={member?.id ?? ''}
+        error={memberError}
+        options={[
+          { value: '', label: 'Choisir un membre' },
+          ...members.map(m => ({ value: m.id, label: fullName(m) })),
+        ]}
+        onChange={event => setMemberId(event.target.value)}
+      />
+    </SessionForm>
+  );
+}
+
+// "Ajouter une journée": a member who clocked nothing that day, inline form (no modal)
+function NewDay({
+  teamId,
+  open,
+  setOpen,
+  create,
+  onSubmit,
+  toggleRef,
+}: {
+  teamId: string;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  create: CreateState;
+  onSubmit: (newDay: NewDay) => void;
+  toggleRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const titleId = useId();
+  const formId = useId();
+  return (
+    <section aria-labelledby={titleId} className="card team-section">
+      <h2 id={titleId}>Journée non pointée</h2>
+      <p className="text-muted">
+        Un membre n’a rien pointé de la journée ? Ajoutez sa session : elle est enregistrée avec
+        votre nom et le motif, comme une correction.
+      </p>
+      {/* The form shows its own error; this one is for an answer that came after it closed */}
+      <Alert tone="error">
+        {!open &&
+          create.isError &&
+          create.variables.teamId === teamId &&
+          `Journée de ${fullName(create.variables.member)} : ${newDayError(create.error)}`}
+      </Alert>
+      <Button
+        ref={toggleRef}
+        variant="secondary"
+        className="team-banner-toggle"
+        aria-expanded={open}
+        aria-controls={open ? formId : undefined}
+        onClick={() => {
+          if (!create.isPending) create.reset();
+          setOpen(!open);
+        }}
+      >
+        Ajouter une journée
+      </Button>
+      {open && (
+        <NewDayForm
+          teamId={teamId}
+          id={formId}
+          create={create}
+          onSubmit={onSubmit}
+          onCancel={() => {
+            setOpen(false);
+            toggleRef.current?.focus();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
 function TeamDashboard({
   teamId,
   preset,
   today,
   correct,
+  create,
 }: {
   teamId: string;
   preset: PeriodPreset;
   today: string;
   correct: CorrectionState;
+  create: CreateState;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [newDayOpen, setNewDayOpen] = useState(false);
+  const newDayToggleRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const range = rangeFor(preset, parseDay(today));
   const lookback = lastDays(parseDay(today), ANOMALY_LOOKBACK_DAYS);
@@ -576,6 +780,18 @@ function TeamDashboard({
       }
     );
 
+  const submitNewDay = (newDay: NewDay) =>
+    create.mutate(newDay, {
+      onSuccess: () => {
+        // Gives the focus back to "Ajouter une journée", but never takes it from elsewhere
+        const section = newDayToggleRef.current?.closest('section');
+        const focused = document.activeElement;
+        const inForm = focused === document.body || section?.contains(focused);
+        setNewDayOpen(false);
+        if (inForm) newDayToggleRef.current?.focus();
+      },
+    });
+
   const openSession = (id: string | null) => {
     if (id !== openId && !correct.isPending) correct.reset();
     setOpenId(id);
@@ -584,12 +800,7 @@ function TeamDashboard({
   return (
     <>
       <AnomalyBanner page={anomalies.data} onOpen={openSession} />
-      <Indicators
-        teamId={teamId}
-        from={range.from}
-        to={range.to}
-        preset={preset}
-      />
+      <Indicators teamId={teamId} from={range.from} to={range.to} preset={preset} />
       <SessionsToCorrect
         page={anomalies.data}
         isError={anomalies.isError}
@@ -599,6 +810,14 @@ function TeamDashboard({
         correct={correct}
         onSubmit={submitCorrection}
         headingRef={headingRef}
+      />
+      <NewDay
+        teamId={teamId}
+        open={newDayOpen}
+        setOpen={setNewDayOpen}
+        create={create}
+        onSubmit={submitNewDay}
+        toggleRef={newDayToggleRef}
       />
     </>
   );
@@ -625,6 +844,14 @@ function TeamDashboardPage() {
       // The page shows its own errors: the toast is for a user who has left it
       if (!onPage.current)
         showToast(`Session de ${fullName(session.user)} : ${correctionError(error)}`, 'error');
+    }
+  );
+
+  const create = useCreateSession(
+    ({ member }: NewDay) => showToast(`Journée ajoutée pour ${fullName(member)}`),
+    ({ member }: NewDay, error) => {
+      if (!onPage.current)
+        showToast(`Journée de ${fullName(member)} : ${newDayError(error)}`, 'error');
     }
   );
 
@@ -677,6 +904,7 @@ function TeamDashboardPage() {
           onChange={event => {
             // An error already read does not follow to the next team
             if (!correct.isPending) correct.reset();
+            if (!create.isPending) create.reset();
             update(TEAM_PARAM, event.target.value);
           }}
         />
@@ -689,6 +917,7 @@ function TeamDashboardPage() {
         preset={preset}
         today={today}
         correct={correct}
+        create={create}
       />
     </div>
   );
