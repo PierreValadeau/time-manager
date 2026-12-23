@@ -4,6 +4,8 @@ export type ClockSession = {
   clockIn: Date;
   clockOut: Date | null;
   correctedById?: string | null;
+  breakMinutes?: number;
+  breakSkipped?: boolean;
 };
 
 export type SessionStatus = 'open' | 'closed' | 'anomaly';
@@ -12,6 +14,8 @@ export type GroupBy = 'day' | 'week';
 export type PeriodSummary = {
   period: string;
   workedMinutes: number;
+  autoBreakMinutes: number;
+  breakSkipped: boolean;
   firstClockIn: Date;
   lastClockOut: Date | null;
   sessions: number;
@@ -30,6 +34,9 @@ export type SummaryOptions = {
   now: Date;
   anomalyThresholdHours: number;
 };
+
+// A day of 6 h or less has no break to take off
+export const AUTO_BREAK_THRESHOLD_MINUTES = 6 * 60;
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 3_600_000;
@@ -62,16 +69,43 @@ export function periodKey(date: Date, groupBy: GroupBy, timezone: string): strin
   return groupBy === 'day' ? local.toISODate() : local.toFormat("kkkk-'W'WW");
 }
 
+// A long day clocked in one go, so the employee is asked about the break at clock-out.
+// Two sessions in a day mean the break was clocked; an open session may still be split by one
+export function unclockedBreak(session: ClockSession, sessionsInDay: number, now: Date): boolean {
+  return (
+    session.clockOut !== null &&
+    sessionsInDay === 1 &&
+    (session.breakMinutes ?? 0) > 0 &&
+    sessionMinutes(session, now) > AUTO_BREAK_THRESHOLD_MINUTES
+  );
+}
+
+// Taken off unless the employee declared they worked without a break
+export function autoBreak(session: ClockSession, sessionsInDay: number, now: Date): number {
+  if (!unclockedBreak(session, sessionsInDay, now) || session.breakSkipped) return 0;
+  return session.breakMinutes ?? 0;
+}
+
 export function summarizeSessions(sessions: ClockSession[], options: SummaryOptions): HoursSummary {
   const { groupBy, timezone, now, anomalyThresholdHours } = options;
   const byPeriod = new Map<string, PeriodSummary>();
+  // Anomalies included: that day was clocked in several parts too
+  const sessionsByDay = new Map<string, number>();
+  for (const { clockIn } of sessions) {
+    const day = periodKey(clockIn, 'day', timezone);
+    sessionsByDay.set(day, (sessionsByDay.get(day) ?? 0) + 1);
+  }
 
   for (const session of sessions) {
     if (sessionStatus(session, now, anomalyThresholdHours) === 'anomaly') continue;
 
     // The whole session belongs to the day (or week) of its clock-in
     const key = periodKey(session.clockIn, groupBy, timezone);
-    const minutes = sessionMinutes(session, now);
+    const sessionsInDay = sessionsByDay.get(periodKey(session.clockIn, 'day', timezone)) ?? 0;
+    const autoBreakMinutes = autoBreak(session, sessionsInDay, now);
+    const breakSkipped =
+      Boolean(session.breakSkipped) && unclockedBreak(session, sessionsInDay, now);
+    const minutes = sessionMinutes(session, now) - autoBreakMinutes;
     const status = session.clockOut ? 'closed' : 'open';
     const current = byPeriod.get(key);
 
@@ -79,6 +113,8 @@ export function summarizeSessions(sessions: ClockSession[], options: SummaryOpti
       byPeriod.set(key, {
         period: key,
         workedMinutes: minutes,
+        autoBreakMinutes,
+        breakSkipped,
         firstClockIn: session.clockIn,
         lastClockOut: session.clockOut,
         sessions: 1,
@@ -88,6 +124,8 @@ export function summarizeSessions(sessions: ClockSession[], options: SummaryOpti
     }
 
     current.workedMinutes += minutes;
+    current.autoBreakMinutes += autoBreakMinutes;
+    if (breakSkipped) current.breakSkipped = true;
     current.sessions += 1;
     if (status === 'open') current.status = 'open';
     if (session.clockIn < current.firstClockIn) current.firstClockIn = session.clockIn;

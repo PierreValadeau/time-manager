@@ -1,4 +1,4 @@
-import { ClockCounterClockwiseIcon, HouseIcon, UsersFourIcon, UsersThreeIcon, type Icon } from '@phosphor-icons/react';
+import { CalendarBlankIcon, ClockCounterClockwiseIcon, HouseIcon, UsersFourIcon, UsersThreeIcon, type Icon } from '@phosphor-icons/react';
 import { CLOCKING_ROLES, MANAGER_ROLES, type Role } from '../auth/auth-context';
 
 export type NavItem = {
@@ -18,6 +18,7 @@ export const ACCOUNT_PATH = '/mon-compte';
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Accueil', short: 'Accueil', icon: HouseIcon },
   { to: '/mes-heures', label: 'Mes heures', short: 'Heures', icon: ClockCounterClockwiseIcon, roles: CLOCKING_ROLES },
+  { to: '/conges', label: 'Congés', short: 'Congés', icon: CalendarBlankIcon },
   { to: '/equipe', label: 'Mon équipe', short: 'Suivi', icon: UsersThreeIcon, roles: MANAGER_ROLES },
   { to: '/equipes', label: 'Équipes', short: 'Équipes', icon: UsersFourIcon },
 ];

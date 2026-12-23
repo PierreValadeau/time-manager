@@ -390,7 +390,7 @@ describe('GET /api/v1/teams/:id', () => {
 });
 
 describe('PUT /api/v1/teams/:id', () => {
-  const update = { name: 'Team B', description: null, managerId: OTHER_MANAGER_ID };
+  const update = { name: 'Team B', description: null, managerId: OTHER_MANAGER_ID, breakMinutes: 60 };
 
   beforeEach(() => {
     findTeamMock.mockResolvedValue({ ...dbTeam, managerId: 'manager-id' });

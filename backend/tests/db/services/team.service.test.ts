@@ -201,8 +201,8 @@ describe('getTeamSummary (PostgreSQL)', () => {
       averageDailyMinutes: 420, // 1260 / 3 days
       averageWeeklyMinutes: 630, // 1260 / 2 weeks
       members: [
-        { userId: camille.id, firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: 450, averageWeeklyMinutes: 900 },
-        { userId: bruno.id, firstName: 'Bruno', lastName: 'Martin', averageDailyMinutes: 360, averageWeeklyMinutes: 360 },
+        { userId: camille.id, firstName: 'Camille', lastName: 'Durand', averageDailyMinutes: 450, averageWeeklyMinutes: 900, daysWithoutBreak: 0 },
+        { userId: bruno.id, firstName: 'Bruno', lastName: 'Martin', averageDailyMinutes: 360, averageWeeklyMinutes: 360, daysWithoutBreak: 0 },
       ],
     });
   });

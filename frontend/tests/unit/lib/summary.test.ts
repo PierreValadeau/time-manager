@@ -4,6 +4,8 @@ import { fillDays, pauseMinutes, refreshWhileOpen, type DayRow, type PeriodSumma
 const period = (overrides: Partial<PeriodSummary>): PeriodSummary => ({
   period: '2026-11-16',
   workedMinutes: 434,
+  autoBreakMinutes: 0,
+  breakSkipped: false,
   firstClockIn: '2026-11-16T07:47:00.000Z',
   lastClockOut: '2026-11-16T16:00:00.000Z',
   sessions: 2,
@@ -14,16 +16,19 @@ const period = (overrides: Partial<PeriodSummary>): PeriodSummary => ({
 const row = (overrides: Partial<DayRow>): DayRow => ({
   day: '2026-11-16',
   workedMinutes: 434,
+  autoBreakMinutes: 0,
+  breakSkipped: false,
   firstClockIn: '2026-11-16T07:47:00.000Z',
   lastClockOut: '2026-11-16T16:00:00.000Z',
   sessions: 2,
   status: 'closed',
+  off: null,
   ...overrides,
 });
 
 describe('fillDays', () => {
   it('returns one row per day, in the order of the days, with empty days at zero', () => {
-    const summary = { periods: [period({ period: '2026-11-18', status: 'open', lastClockOut: null }), period({})] };
+    const summary = { daysOff: [{ day: '2026-11-17', reason: 'leave' as const }], periods: [period({ period: '2026-11-18', status: 'open', lastClockOut: null }), period({})] };
 
     const rows = fillDays(summary, ['2026-11-16', '2026-11-17', '2026-11-18']);
 
@@ -35,15 +40,18 @@ describe('fillDays', () => {
     expect(rows[1]).toEqual({
       day: '2026-11-17',
       workedMinutes: 0,
+      autoBreakMinutes: 0,
+      breakSkipped: false,
       firstClockIn: null,
       lastClockOut: null,
       sessions: 0,
       status: null,
+      off: 'leave',
     });
   });
 
   it('ignores periods outside the days asked for', () => {
-    expect(fillDays({ periods: [period({ period: '2026-11-01' })] }, ['2026-11-16'])[0].sessions).toBe(0);
+    expect(fillDays({ daysOff: [], periods: [period({ period: '2026-11-01' })] }, ['2026-11-16'])[0].sessions).toBe(0);
   });
 });
 
@@ -71,6 +79,7 @@ describe('refreshWhileOpen', () => {
     from: '2026-11-16',
     to: '2026-11-22',
     totalMinutes: 0,
+    daysOff: [],
     periods,
   });
 

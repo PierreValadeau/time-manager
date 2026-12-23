@@ -22,6 +22,8 @@ const PAGES: { name: string; path: string; session: Session; ready?: (page: Page
     session: 'employee',
     ready: page => page.getByRole('button', { name: 'Supprimer mon compte' }),
   },
+  // A manager gets both parts of the page
+  { name: 'Congés', path: '/conges', session: 'manager', ready: page => page.getByRole('table', { name: 'Congés des salariés' }) },
   { name: 'Mon équipe', path: '/equipe', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Équipes', path: '/equipes', session: 'manager', ready: page => page.getByRole('table') },
   { name: 'Détail de l’équipe', path: '/equipes/team-1', session: 'manager', ready: page => page.getByRole('table') },
@@ -75,6 +77,8 @@ function fakeSummary(url: string) {
     periods.push({
       period: localDay(date),
       workedMinutes,
+      autoBreakMinutes: 0,
+      breakSkipped: false,
       firstClockIn: at(8, 45),
       lastClockOut: open ? at(12, 30) : at(17, 30),
       sessions: 2,
@@ -82,7 +86,9 @@ function fakeSummary(url: string) {
     });
   }
   const totalMinutes = periods.reduce((sum, period) => sum + period.workedMinutes, 0);
-  return { from, to, totalMinutes, periods };
+  // A holiday and an automatic break, so both show
+  if (periods.length > 0) Object.assign(periods[0], { sessions: 1, autoBreakMinutes: 60 });
+  return { from, to, totalMinutes, daysOff: [{ day: to, reason: 'holiday' }], periods };
 }
 
 // No backend in CI: each endpoint the pages call gets a realistic answer.
@@ -118,6 +124,7 @@ async function mockApi(page: Page, session: Session) {
         id: 'team-1',
         name: 'Support N1',
         description: 'Premier niveau',
+        breakMinutes: 60,
         manager: person(managerId, 'Camille'),
         members: [person('u1', 'Bruno'), person('u2', 'Lina')],
       },
@@ -135,8 +142,8 @@ async function mockApi(page: Page, session: Session) {
         averageDailyMinutes: 438,
         averageWeeklyMinutes: null,
         members: [
-          { userId: 'u1', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110 },
-          { userId: 'u2', firstName: 'Lina', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null },
+          { userId: 'u1', firstName: 'Bruno', lastName: 'Durand', averageDailyMinutes: 431, averageWeeklyMinutes: 2110, daysWithoutBreak: 1 },
+          { userId: 'u2', firstName: 'Lina', lastName: 'Durand', averageDailyMinutes: null, averageWeeklyMinutes: null, daysWithoutBreak: 0 },
         ],
       },
     }),
@@ -158,6 +165,25 @@ async function mockApi(page: Page, session: Session) {
       },
     });
   });
+  const leave = (id: string, status: string) => ({
+    id,
+    userId: 'u1',
+    startDate: '2099-12-28',
+    endDate: '2099-12-31',
+    status,
+    approvedBy: null,
+    createdAt: new Date().toISOString(),
+  });
+  await page.route('**/api/v1/users/me/leaves?*', route =>
+    route.fulfill({
+      json: { data: [leave('l1', 'pending'), leave('l2', 'rejected')], meta: { page: 1, limit: 20, total: 2 } },
+    }),
+  );
+  await page.route('**/api/v1/leaves?*', route =>
+    route.fulfill({
+      json: { data: [{ ...leave('l3', 'pending'), user: person('u1', 'Bruno') }], meta: { page: 1, limit: 20, total: 1 } },
+    }),
+  );
   // A visitor gets 401 on both: the app then shows the login page
   await page.route('**/api/v1/auth/refresh', route => route.fulfill(UNAUTHORIZED));
   await page.route('**/api/v1/auth/me', route =>

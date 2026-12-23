@@ -25,6 +25,8 @@ vi.mock('../../../src/lib/prisma', () => {
       count: vi.fn(),
     },
     user: { findUnique: vi.fn() },
+    team: { aggregate: vi.fn().mockResolvedValue({ _min: { breakMinutes: null } }) },
+    leave: { findMany: vi.fn().mockResolvedValue([]) },
     teamMember: { findFirst: vi.fn() },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock('../../../src/lib/prisma', () => {
 });
 
 const findFirstMock = prisma.clock.findFirst as unknown as Mock;
+const breakMock = prisma.team.aggregate as unknown as Mock;
 const updateManyMock = prisma.clock.updateMany as unknown as Mock;
 const createMock = prisma.clock.create as unknown as Mock;
 const findManyMock = prisma.clock.findMany as unknown as Mock;
@@ -72,6 +75,46 @@ describe('toggleClock', () => {
     queryRawMock.mockResolvedValue([{ deleted_at: null }]);
   });
 
+  it('records the break answer when clocking out', async () => {
+    findFirstMock.mockResolvedValue(clock('2026-10-07T07:00:00Z'));
+    const { session } = await toggleClock(USER_ID, NOW, 14, false);
+    expect(updateManyMock.mock.calls[0][0].data).toEqual({ clockOut: NOW, breakSkipped: true });
+    expect(session.breakSkipped).toBe(true);
+  });
+
+  it('ignores a no about a day of 6 h or less', async () => {
+    findFirstMock.mockResolvedValue(clock('2026-10-07T11:00:00Z'));
+    await toggleClock(USER_ID, NOW, 14, false);
+    expect(updateManyMock.mock.calls[0][0].data).toEqual({ clockOut: NOW, breakSkipped: false });
+  });
+
+  it.each([
+    ['no open session', null],
+    ['a session that became an anomaly', '2026-10-06T07:00:00Z'],
+  ])('answers 409 to a break answer with %s, without clocking in', async (_label, clockIn) => {
+    findFirstMock.mockResolvedValue(clockIn ? clock(clockIn) : null);
+    await expect(toggleClock(USER_ID, NOW, 14, true)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(updateManyMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the break when the answer is yes or missing', async () => {
+    for (const answer of [true, undefined]) {
+      updateManyMock.mockClear();
+      findFirstMock.mockResolvedValue(clock('2026-10-07T07:00:00Z'));
+      await toggleClock(USER_ID, NOW, 14, answer);
+      expect(updateManyMock.mock.calls[0][0].data).toEqual({ clockOut: NOW, breakSkipped: false });
+    }
+  });
+
+  it("records the break of the caller's teams with the arrival", async () => {
+    findFirstMock.mockResolvedValue(null);
+    breakMock.mockResolvedValueOnce({ _min: { breakMinutes: 45 } });
+    await toggleClock(USER_ID, NOW, 14);
+    expect(breakMock.mock.calls[0][0].where).toEqual({ members: { some: { userId: USER_ID } } });
+    expect(createMock).toHaveBeenCalledWith({ data: { userId: USER_ID, clockIn: NOW, breakMinutes: 45 } });
+  });
+
   it('locks the account row (FOR SHARE) before looking for the open session', async () => {
     findFirstMock.mockResolvedValue(null);
 
@@ -98,7 +141,7 @@ describe('toggleClock', () => {
 
     const result = await toggleClock(USER_ID, NOW, 14);
 
-    expect(createMock).toHaveBeenCalledWith({ data: { userId: USER_ID, clockIn: NOW } });
+    expect(createMock).toHaveBeenCalledWith({ data: { userId: USER_ID, clockIn: NOW, breakMinutes: 0 } });
     expect(updateManyMock).not.toHaveBeenCalled();
     expect(result.action).toBe('clockIn');
     expect(result.session).toMatchObject({ id: 'new-id', clockIn: NOW, clockOut: null, workedMinutes: null, status: 'open' });
@@ -111,7 +154,7 @@ describe('toggleClock', () => {
 
     expect(updateManyMock).toHaveBeenCalledWith({
       where: { id: 'clock-id', clockOut: null, clockIn: { lt: NOW } },
-      data: { clockOut: NOW },
+      data: { clockOut: NOW, breakSkipped: false },
     });
     expect(createMock).not.toHaveBeenCalled();
     expect(result.action).toBe('clockOut');
@@ -132,9 +175,9 @@ describe('toggleClock', () => {
 
     expect(updateManyMock).toHaveBeenCalledWith({
       where: { id: 'clock-id', clockOut: null, clockIn: { lt: NOW } },
-      data: { clockOut: NOW },
+      data: { clockOut: NOW, breakSkipped: false },
     });
-    expect(createMock).toHaveBeenCalledWith({ data: { userId: USER_ID, clockIn: NOW } });
+    expect(createMock).toHaveBeenCalledWith({ data: { userId: USER_ID, clockIn: NOW, breakMinutes: 0 } });
     expect(result.action).toBe('clockIn');
     expect(result.session.status).toBe('open');
   });
@@ -295,7 +338,7 @@ describe('getClockSummary', () => {
         userId: USER_ID,
         clockIn: { gte: new Date('2026-10-04T22:00:00Z'), lt: new Date('2026-10-11T22:00:00Z') },
       },
-      select: { clockIn: true, clockOut: true, correctedById: true },
+      select: { clockIn: true, clockOut: true, correctedById: true, breakMinutes: true, breakSkipped: true },
       orderBy: { clockIn: 'asc' },
     });
     expect(result).toMatchObject({

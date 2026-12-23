@@ -251,7 +251,7 @@ describe('getTeam', () => {
 });
 
 describe('updateTeam', () => {
-  const input = { name: 'Team B', description: null, managerId: 'new-manager-id' };
+  const input = { name: 'Team B', description: null, managerId: 'new-manager-id', breakMinutes: null };
 
   beforeEach(() => {
     findTeamMock.mockResolvedValue({ id: 'team-id' });

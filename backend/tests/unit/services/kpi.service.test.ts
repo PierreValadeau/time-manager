@@ -12,6 +12,7 @@ import {
   finishedDayTotals,
   finishedWeekTotals,
   punctualityRate,
+  weekDaysOff,
   type OvertimeOptions,
   type PeriodOptions,
   type PunctualityOptions,
@@ -478,7 +479,7 @@ describe('finishedDayTotals', () => {
       session('2026-10-05T11:00:00Z', '2026-10-06T05:00:00Z'),
       worked('2026-10-06T07:00:00Z', 480),
     ];
-    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480 }]);
+    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480, breakSkipped: false }]);
   });
 
   it('returns the minutes of each worked day', () => {
@@ -488,8 +489,8 @@ describe('finishedDayTotals', () => {
       worked('2026-10-06T07:00:00Z', 480),
     ];
     expect(finishedDayTotals(sessions, periodOptions())).toEqual([
-      { day: '2026-10-05', workedMinutes: 450 },
-      { day: '2026-10-06', workedMinutes: 480 },
+      { day: '2026-10-05', workedMinutes: 450, breakSkipped: false },
+      { day: '2026-10-06', workedMinutes: 480, breakSkipped: false },
     ]);
   });
 
@@ -504,7 +505,7 @@ describe('finishedDayTotals', () => {
     // NOW is Tuesday 3 November 13:00 in Paris
     const sessions = [worked('2026-11-02T07:00:00Z', 480), worked('2026-11-03T07:00:00Z', 240)];
     const options = periodOptions({ from: '2026-11-01', to: '2026-11-30' });
-    expect(finishedDayTotals(sessions, options)).toEqual([{ day: '2026-11-02', workedMinutes: 480 }]);
+    expect(finishedDayTotals(sessions, options)).toEqual([{ day: '2026-11-02', workedMinutes: 480, breakSkipped: false }]);
   });
 
   it('uses the local day for today', () => {
@@ -512,19 +513,19 @@ describe('finishedDayTotals', () => {
     const now = new Date('2026-11-01T23:30:00Z');
     const sessions = [worked('2026-11-01T21:00:00Z', 20)]; // Sunday 22:00 local
     expect(finishedDayTotals(sessions, periodOptions({ from: '2026-11-01', to: '2026-11-30', now }))).toEqual([
-      { day: '2026-11-01', workedMinutes: 20 },
+      { day: '2026-11-01', workedMinutes: 20, breakSkipped: false },
     ]);
   });
 
   it('leaves out a day with only an anomaly session', () => {
     const sessions = [session('2026-10-05T07:00:00Z', '2026-10-06T06:00:00Z'), worked('2026-10-06T07:00:00Z', 480)];
-    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480 }]);
+    expect(finishedDayTotals(sessions, periodOptions())).toEqual([{ day: '2026-10-06', workedMinutes: 480, breakSkipped: false }]);
   });
 
   it('keeps only the days of [from, to]', () => {
     const sessions = [worked('2026-09-30T07:00:00Z', 60), worked('2026-10-01T07:00:00Z', 120)];
     expect(finishedDayTotals(sessions, periodOptions({ to: '2026-10-01' }))).toEqual([
-      { day: '2026-10-01', workedMinutes: 120 },
+      { day: '2026-10-01', workedMinutes: 120, breakSkipped: false },
     ]);
   });
 });
@@ -588,9 +589,17 @@ describe('computeTeamAverages', () => {
           lastName: 'Last a',
           averageDailyMinutes: 420,
           averageWeeklyMinutes: 700,
+          daysWithoutBreak: 0,
         },
       ],
     });
+  });
+
+  it('counts the finished days declared without break', () => {
+    const sessions = days(W41, 480).map((s, i) => ({ ...s, breakMinutes: 60, breakSkipped: i < 2 }));
+    const result = computeTeamAverages([member('a', sessions)], periodOptions());
+    // 2 days of 480, 3 of 420
+    expect(result.members[0]).toMatchObject({ daysWithoutBreak: 2, averageDailyMinutes: 444 });
   });
 
   it('pools the days of every member, unlike an average of averages', () => {
@@ -706,6 +715,7 @@ describe('computeTeamAverages', () => {
       lastName: 'Last b',
       averageDailyMinutes: null,
       averageWeeklyMinutes: null,
+      daysWithoutBreak: 0,
     });
     expect(result.averageDailyMinutes).toBe(480);
   });
@@ -820,5 +830,93 @@ describe('computeReport', () => {
       overtimeMinutes: null,
       byTeam: [{ teamId: 't1', name: 'Vide', punctualityRate: null, overtimeMinutes: null }],
     });
+  });
+});
+
+describe('days off', () => {
+  const week41 = { from: '2026-10-05', to: '2026-10-11' };
+
+  it('counts Monday to Friday only', () => {
+    expect(weekDaysOff('2026-W41', TZ, new Set([...W41, '2026-10-10', '2026-10-11']))).toBe(5);
+    expect(weekDaysOff('2026-W41', TZ, new Set(['2026-10-10', '2026-10-12']))).toBe(0);
+    expect(weekDaysOff('2026-W41', TZ)).toBe(0);
+  });
+
+  it('finds every day of a week with a DST change', () => {
+    // Clocks go back on Sunday 25 October 2026, forward on Sunday 29 March
+    expect(weekDaysOff('2026-W43', TZ, new Set(W43))).toBe(5);
+    expect(weekDaysOff('2026-W13', TZ, new Set(['2026-03-23', '2026-03-27']))).toBe(2);
+  });
+
+  it('leaves a full week of leave out of the overtime', () => {
+    const result = computeOvertime(
+      days(W41, 480),
+      overtimeOptions({ from: '2026-10-05', to: '2026-10-18', leaveDays: new Set(W42) })
+    );
+    expect(result.weeks.map(w => w.week)).toEqual(['2026-W41']);
+    expect(result.skipped).toEqual([{ week: '2026-W42', reason: 'leave' }]);
+  });
+
+  it('prorates the weekly reference on a partial week', () => {
+    // 4 days of 8 h against 28 h, not 35 h
+    const result = computeOvertime(
+      days(W41.slice(0, 4), 480),
+      overtimeOptions({ ...week41, leaveDays: new Set([W41[4]]) })
+    );
+    expect(result.overtimeMinutes).toBe(4 * 480 - 1680);
+  });
+
+  it('counts hours worked during a full week of leave as overtime, not in the weekly average', () => {
+    const leaveDays = new Set(W41);
+    const sessions = days(W41.slice(0, 2), 480);
+    expect(computeOvertime(sessions, overtimeOptions({ ...week41, leaveDays })).overtimeMinutes).toBe(960);
+
+    const member = { userId: 'a', firstName: 'A', lastName: 'A', sessions, leaveDays };
+    expect(computeTeamAverages([member], overtimeOptions(week41)).averageWeeklyMinutes).toBeNull();
+  });
+
+  it('answers null when the whole period is on leave', () => {
+    const result = computeOvertime([], overtimeOptions({ ...week41, leaveDays: new Set(W41) }));
+    expect(result.overtimeMinutes).toBeNull();
+  });
+
+  it('keeps full and partial leave weeks out of the weekly average, not the daily one', () => {
+    const person = { userId: 'a', firstName: 'A', lastName: 'A' };
+    const sessions = [...days(W41, 420), ...days(W43.slice(0, 3), 300)];
+    const options = { ...overtimeOptions({ from: '2026-10-05', to: '2026-10-25' }) };
+    const leaveDays = new Set([...W42, W43[3], W43[4]]);
+
+    const without = computeTeamAverages([{ ...person, sessions }], options);
+    const result = computeTeamAverages([{ ...person, sessions, leaveDays }], options);
+
+    expect(without.averageWeeklyMinutes).toBe(1000); // (2100 + 0 + 900) / 3
+    expect(result.averageWeeklyMinutes).toBe(2100);
+    expect(result.averageDailyMinutes).toBe(without.averageDailyMinutes);
+  });
+
+  it('prorates a week with a public holiday, worked or not', () => {
+    // Friday 1 May 2026: 28 h expected
+    expect(weekDaysOff('2026-W18', TZ)).toBe(1);
+    const week18 = overtimeOptions({ from: '2026-04-27', to: '2026-05-03' });
+    const W18 = ['2026-04-27', '2026-04-28', '2026-04-29', '2026-04-30', '2026-05-01'];
+    expect(computeOvertime(days(W18.slice(0, 4), 420), week18).overtimeMinutes).toBe(0);
+    expect(computeOvertime(days(W18, 420), week18).overtimeMinutes).toBe(420);
+  });
+
+  it('counts a public holiday inside a leave once', () => {
+    expect(weekDaysOff('2026-W18', TZ, new Set(['2026-04-30', '2026-05-01']))).toBe(2);
+  });
+});
+
+describe('automatic break', () => {
+  const withBreak = (dates: string[], minutes: number) =>
+    days(dates, minutes).map(s => ({ ...s, breakMinutes: 60 }));
+
+  it('comes off the overtime and both averages', () => {
+    const sessions = withBreak(W41, 480);
+    const week41 = overtimeOptions({ from: '2026-10-05', to: '2026-10-11' });
+    expect(computeOvertime(sessions, week41).overtimeMinutes).toBe(0);
+    const averages = computeTeamAverages([{ userId: 'a', firstName: 'A', lastName: 'A', sessions }], week41);
+    expect(averages).toMatchObject({ averageDailyMinutes: 420, averageWeeklyMinutes: 2100 });
   });
 });

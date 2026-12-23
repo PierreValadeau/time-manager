@@ -52,8 +52,10 @@ const MAX_BANNER_LINKS = 5;
 
 const NOTHING_DAILY = 
   'Aucun jour travaillé, terminé et sans session à corriger sur la période.';
-const NOTHING_WEEKLY = 
-  'Aucune semaine complète, terminée et sans session à corriger sur la période.';
+const NOTHING_OVERTIME =
+  'Aucune semaine complète, terminée et sans session à corriger sur la période, hors semaines de congé.';
+const NOTHING_WEEKLY =
+  'Aucune semaine complète, terminée, sans session à corriger, congé ni jour férié sur la période.';
 
 const minutesOrEmpty = (minutes: number | null) =>
   minutes === null ? EMPTY : formatDuration(minutes);
@@ -121,7 +123,7 @@ function Indicators({ teamId, from, to }: { teamId: string; from: string; to: st
           <Kpi
             label="Heures supplémentaires"
             value={minutesOrEmpty(overtimeMinutes.value)}
-            empty={NOTHING_WEEKLY}
+            empty={NOTHING_OVERTIME}
           />
           <Kpi
             label="Moyenne par jour"
@@ -175,6 +177,12 @@ const MEMBER_COLUMNS: TableColumn<MemberRow>[] = [
     align: 'end',
     render: row => minutesOrEmpty(row.averageWeeklyMinutes),
   },
+  {
+    key: 'without-break',
+    header: 'Jours sans pause',
+    align: 'end',
+    render: row => row.daysWithoutBreak,
+  },
 ];
 
 function Members({ summary }: { summary: TeamSummary }) {
@@ -191,7 +199,9 @@ function Members({ summary }: { summary: TeamSummary }) {
       />
       <p className="field-hint">
         « {EMPTY} » : rien à mesurer. Le jour et la semaine en cours ne sont pas comptés, ni ceux
-        qui contiennent une session à corriger.
+        qui contiennent une session à corriger. « Jours sans pause » : journées de plus de 6 h
+        déclarées sans pause au départ, donc sans déduction. Une semaine avec un congé ou un jour férié ne
+        compte pas dans la moyenne par semaine.
       </p>
     </section>
   );
@@ -270,6 +280,9 @@ function CorrectionForm({
   const [clockIn, setClockIn] = useState(toLocalInput(session.clockIn));
   const [clockOut, setClockOut] = useState(session.clockOut ? toLocalInput(session.clockOut) : '');
   const [reason, setReason] = useState('');
+  const [withoutBreak, setWithoutBreak] = useState(session.breakSkipped);
+  const breakCheckboxId = useId();
+  const breakHintId = useId();
   const [errors, setErrors] = useState<{ clockOut?: string; reason?: string }>({});
   const max = toLocalInput(new Date().toISOString());
 
@@ -291,7 +304,12 @@ function CorrectionForm({
     if (!reason.trim()) next.reason = 'Indiquez le motif de la correction.';
     setErrors(next);
     if (!times || next.clockOut || next.reason) return;
-    onSubmit(session, { ...times, reason });
+    onSubmit(session, {
+      ...times,
+      reason,
+      // Without a team break, there is nothing to answer
+      ...(session.breakMinutes > 0 && { breakTaken: !withoutBreak }),
+    });
   };
 
   return (
@@ -316,6 +334,26 @@ function CorrectionForm({
           onChange={event => setClockOut(event.target.value)}
         />
       </div>
+      {session.breakMinutes > 0 && (
+        <div className="team-checkbox">
+          <input
+            id={breakCheckboxId}
+            type="checkbox"
+            checked={withoutBreak}
+            aria-describedby={breakHintId}
+            onChange={event => setWithoutBreak(event.target.checked)}
+          />
+          <div>
+            <label htmlFor={breakCheckboxId}>
+              Journée travaillée sans pause : ne pas déduire la pause de{' '}
+              {formatDuration(session.breakMinutes)}
+            </label>
+            <p id={breakHintId} className="field-hint">
+              Utile seulement pour une journée de plus de 6 h pointée en une fois.
+            </p>
+          </div>
+        </div>
+      )}
       <TextField
         label="Motif"
         hint="Enregistré avec la session."

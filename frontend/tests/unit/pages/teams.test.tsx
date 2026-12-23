@@ -91,8 +91,8 @@ beforeEach(() => {
   total = null;
   overrides = {};
   teams = [
-    { id: 'team-a', name: 'Logistique', description: 'Quai nord', manager: ME, members: [BRUNO] },
-    { id: 'team-b', name: 'Ventes', description: null, manager: OTHER, members: [BRUNO, LINA] },
+    { id: 'team-a', name: 'Logistique', description: 'Quai nord', breakMinutes: 60, manager: ME, members: [BRUNO] },
+    { id: 'team-b', name: 'Ventes', description: null, breakMinutes: null, manager: OTHER, members: [BRUNO, LINA] },
   ];
   users = [
     { ...BRUNO, role: 'employee' },
@@ -388,7 +388,7 @@ describe('Team form', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Accueil' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/equipes/team-new');
     expect(calls('POST', '/teams')).toEqual([
-      { url: '/api/v1/teams', body: { name: 'Accueil', description: null, managerId: 'me' } },
+      { url: '/api/v1/teams', body: { name: 'Accueil', description: null, managerId: 'me', breakMinutes: null } },
     ]);
   });
 
@@ -436,7 +436,29 @@ describe('Team form', () => {
       name: 'Logistique',
       description: 'Quai nord',
       managerId: 'other',
+      breakMinutes: 60,
     });
+  });
+
+  it('changes the lunch break and shows it in the detail', async () => {
+    renderApp('/equipes/team-a/modifier');
+    const pause = await screen.findByRole('combobox', { name: 'Pause méridienne' });
+    expect(pause).toHaveValue('60');
+    await userEvent.selectOptions(pause, '2h00');
+    await click('button', 'Enregistrer');
+    expect(await screen.findByText('Pause méridienne : 2h00')).toBeInTheDocument();
+    expect(calls('PUT', '/teams')[0].body).toMatchObject({ breakMinutes: 120 });
+  });
+
+  it('removes the lunch break, and keeps an unusual duration selectable', async () => {
+    teams[0] = { ...teams[0], breakMinutes: 50 };
+    renderApp('/equipes/team-a/modifier');
+    const pause = await screen.findByRole('combobox', { name: 'Pause méridienne' });
+    expect(within(pause).getByRole('option', { name: '0h50' })).toBeInTheDocument();
+    await userEvent.selectOptions(pause, 'Aucune déduction');
+    await click('button', 'Enregistrer');
+    expect(await screen.findByText('Pause méridienne : aucune déduction automatique')).toBeInTheDocument();
+    expect(calls('PUT', '/teams')[0].body).toMatchObject({ breakMinutes: null });
   });
 
   it('shows the new name in the detail and in the list', async () => {
@@ -504,7 +526,7 @@ describe('Team form', () => {
     await click('button', 'Créer l’équipe');
     await click('link', 'Annuler');
 
-    respond(json(201, { id: 'team-new', name: 'Accueil', description: null, manager: ME, members: [] }));
+    respond(json(201, { id: 'team-new', name: 'Accueil', description: null, breakMinutes: null, manager: ME, members: [] }));
     expect(await screen.findByText('Équipe Accueil créée')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/equipes');
   });
