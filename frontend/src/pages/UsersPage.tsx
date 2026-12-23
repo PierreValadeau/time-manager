@@ -68,7 +68,8 @@ function UsersPage() {
   let status = '';
   if (users.data && !users.isError && !users.isPlaceholderData) {
     const { data, meta } = users.data;
-    if (data.length === 0) status = 'Aucun utilisateur trouvé';
+    // Same text as the table, so a page past the end is not announced as "no result"
+    if (data.length === 0) status = emptyMessage(search, meta.total);
     else status = meta.total > 1 ? `${meta.total} utilisateurs trouvés` : '1 utilisateur trouvé';
   }
 

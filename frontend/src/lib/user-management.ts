@@ -26,6 +26,8 @@ export type UserInput = {
 // Every user query starts with this key, the ones of the team pages included
 export const USERS_KEY = ['users'] as const;
 export const USERS_PAGE_SIZE = 20;
+// Lifetime of the link to choose a password: SETUP_TOKEN_TTL_MS in backend/src/lib/token.ts
+export const SETUP_LINK_HOURS = 72;
 
 const userKey = (id: string) => [...USERS_KEY, 'detail', id] as const;
 
@@ -63,7 +65,7 @@ export function useSaveUser(id: string | undefined, onSaved: (user: ManagedUser)
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: UserInput) =>
-      id ? api.put<ManagedUser>(`/users/${id}`, input) : api.post<ManagedUser>('/users', input),
+      id ? api.put<ManagedUser>(`/users/${encodeURIComponent(id)}`, input) : api.post<ManagedUser>('/users', input),
     onSuccess: user => {
       void queryClient.invalidateQueries({ queryKey: USERS_KEY });
       // The team pages show the names too
@@ -79,7 +81,7 @@ export function useDeleteUser(id: string, onDeleted: () => void) {
   return useMutation({
     mutationFn: async () => {
       try {
-        await api.delete<void>(`/users/${id}`);
+        await api.delete<void>(`/users/${encodeURIComponent(id)}`);
       } catch (error) {
         // Already deleted by someone else: the result is the one asked for
         if (!(error instanceof ApiError && error.status === 404)) throw error;

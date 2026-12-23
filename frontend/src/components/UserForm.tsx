@@ -5,7 +5,7 @@ import { MAX_NAME_LENGTH, parsePhoneNumber, refusedField } from '../lib/account'
 import { ApiError } from '../lib/api';
 import { fullName } from '../lib/team';
 import { errorMessage } from '../lib/team-management';
-import { useSaveUser, type ManagedUser } from '../lib/user-management';
+import { SETUP_LINK_HOURS, useSaveUser, type ManagedUser } from '../lib/user-management';
 import { useServerValue } from '../lib/useServerValue';
 import { emailError, INVALID_EMAIL_MESSAGE } from '../lib/validation';
 import { Alert, Button, RequiredFieldsNote, SelectField, TextField, useToast } from './ui';
@@ -30,8 +30,12 @@ const ROLE_OPTIONS = (['employee', 'manager'] as const).map(role => ({
 }));
 
 function serverErrors(error: unknown): FormErrors {
-  if (error instanceof ApiError && error.status === 409)
+  if (error instanceof ApiError && error.status === 409) {
+    // The other 409: a demoted manager who still manages a team
+    if (error.details?.some(detail => detail.field === 'role'))
+      return { role: 'Cette personne gère encore une équipe. Confiez-la d’abord à un autre manager depuis la page Équipes.' };
     return { email: 'Cet email est déjà utilisé par un autre compte.' };
+  }
   return Object.fromEntries(
     FIELDS.filter(field => refusedField(error, field)).map(field => [field, INVALID_MESSAGES[field]])
   );
@@ -99,6 +103,13 @@ export default function UserForm({ user }: { user?: ManagedUser }) {
   return (
     <form ref={formRef} className="card team-form" onSubmit={handleSubmit} noValidate>
       <RequiredFieldsNote />
+      {/* Before the fields, so a screen reader reaches it before the submit button */}
+      {!user && me.role === 'manager' && (
+        <p className="field-hint">
+          Le compte sera créé avec le rôle Employé. Ajoutez-le ensuite à une de vos équipes : vous
+          pourrez alors le modifier ou le supprimer.
+        </p>
+      )}
       {/* autoComplete off: the browser would suggest the details of the person signed in */}
       <TextField
         label="Prénom"
@@ -125,7 +136,7 @@ export default function UserForm({ user }: { user?: ManagedUser }) {
         hint={
           user
             ? 'Il sert aussi à se connecter.'
-            : 'La personne y recevra un lien, valable 72 heures, pour choisir son mot de passe.'
+            : `La personne y recevra un lien, valable ${SETUP_LINK_HOURS} heures, pour choisir son mot de passe.`
         }
         type="email"
         name="email"
@@ -152,7 +163,7 @@ export default function UserForm({ user }: { user?: ManagedUser }) {
           required
           options={ROLE_OPTIONS}
           hint={
-            // The API accepts it and leaves the team without an active manager
+            // Said before saving: the API refuses it with a 409
             isDemotion
               ? 'Si cette personne gère une équipe, confiez-la d’abord à un autre manager.'
               : undefined
@@ -161,12 +172,6 @@ export default function UserForm({ user }: { user?: ManagedUser }) {
           error={errors.role}
           onChange={event => setRole(event.target.value)}
         />
-      )}
-      {!user && me.role === 'manager' && (
-        <p className="field-hint">
-          Le compte sera créé avec le rôle Employé. Ajoutez-le ensuite à une de vos équipes : vous
-          pourrez alors le modifier ou le supprimer.
-        </p>
       )}
       <Alert tone="error">
         {save.isError &&

@@ -187,17 +187,21 @@ describe('User list', () => {
 
   it('announces and explains a search without result', async () => {
     renderApp('/utilisateurs?recherche=zzz');
-    expect(await screen.findByText('Aucun utilisateur ne correspond à « zzz ».')).toBeInTheDocument();
-    expect(screen.getByText('Aucun utilisateur trouvé')).toHaveAttribute('role', 'status');
+    const texts = await screen.findAllByText('Aucun utilisateur ne correspond à « zzz ».');
+    // Once in the table, once in the live region
+    expect(texts).toHaveLength(2);
+    expect(texts.some(text => text.getAttribute('role') === 'status')).toBe(true);
   });
 
   it('explains an empty list and a page past the end', async () => {
     accounts = [];
     const router = renderApp('/utilisateurs');
-    expect(await screen.findByText('Aucun utilisateur pour l’instant.')).toBeInTheDocument();
+    expect(await screen.findAllByText('Aucun utilisateur pour l’instant.')).toHaveLength(2);
     total = 2;
     await act(() => router.navigate('/utilisateurs?page=5'));
-    expect(await screen.findByText('Cette page de la liste n’existe pas ou plus.')).toBeInTheDocument();
+    // The live region says the same as the table, not "no result"
+    const texts = await screen.findAllByText('Cette page de la liste n’existe pas ou plus.');
+    expect(texts.some(text => text.getAttribute('role') === 'status')).toBe(true);
   });
 
   it('offers to retry when the list cannot be loaded', async () => {
@@ -239,7 +243,9 @@ describe('User creation', () => {
     await fillIdentity();
     // Only the admin chooses the role
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-    expect(screen.getByText(/Ajoutez-le ensuite à une de vos équipes/)).toBeInTheDocument();
+    const note = screen.getByText(/Ajoutez-le ensuite à une de vos équipes/);
+    // Before the first field, so a screen reader meets it before the submit button
+    expect(note.compareDocumentPosition(await field('Prénom')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await click('button', 'Créer le compte');
 
     expect(await screen.findByText('Compte de Zoé Petit créé')).toBeInTheDocument();
@@ -326,6 +332,22 @@ describe('User edition', () => {
     expect(calls('PUT', '/users/hugo')[0].body.role).toBe('employee');
   });
 
+  it('shows the 409 of a manager who still manages a team on the role field', async () => {
+    role = 'admin';
+    overrides['PUT /users/hugo'] = () =>
+      apiError(409, 'CONFLICT', 'x', [{ field: 'role', issue: 'manages_team' }]);
+    const router = renderApp('/utilisateurs/hugo/modifier');
+    const roles = await screen.findByRole('combobox', { name: 'Rôle' });
+    await userEvent.selectOptions(roles, 'Employé');
+    await click('button', 'Enregistrer');
+
+    await waitFor(() => expect(roles).toHaveAccessibleDescription(/gère encore une équipe/));
+    expect(roles).toHaveFocus();
+    // Not mistaken for the email 409
+    expect(await field('Email professionnel')).not.toHaveAccessibleDescription(/déjà utilisé/);
+    expect(router.state.location.pathname).toBe('/utilisateurs/hugo/modifier');
+  });
+
   it('keeps the role of an admin account and never offers to delete it', async () => {
     role = 'admin';
     renderApp('/utilisateurs/root/modifier');
@@ -373,6 +395,18 @@ describe('User deletion', () => {
     expect(screen.queryByRole('group')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus();
     expect(calls('DELETE', '/users')).toEqual([]);
+  });
+
+  it('keeps "Annuler" blocked but not busy while the deletion runs', async () => {
+    overrides['DELETE /users/bruno'] = () => new Promise<Response>(() => {});
+    renderApp('/utilisateurs/bruno/modifier');
+    await click('button', 'Supprimer');
+    await click('button', 'Confirmer la suppression');
+
+    const cancel = screen.getByRole('button', { name: 'Annuler' });
+    await waitFor(() => expect(cancel).toHaveAttribute('aria-disabled', 'true'));
+    expect(cancel).not.toHaveAttribute('aria-busy');
+    expect(screen.getByRole('button', { name: 'Confirmer la suppression' })).toHaveAttribute('aria-busy', 'true');
   });
 
   it('deletes the account, then refreshes the list', async () => {

@@ -58,7 +58,7 @@ function DeleteConfirmation({
           Confirmer la suppression
         </Button>
         {/* Cancelling would not stop a deletion already sent */}
-        <Button variant="secondary" loading={remove.isPending} onClick={onCancel}>
+        <Button variant="secondary" aria-disabled={remove.isPending} onClick={onCancel}>
           Annuler
         </Button>
       </div>
