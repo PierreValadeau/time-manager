@@ -28,6 +28,8 @@ export type TeamSummary = {
     lastName: string;
     averageDailyMinutes: number | null;
     averageWeeklyMinutes: number | null;
+    // Finished days over 6 h declared without break
+    daysWithoutBreak: number;
   }[];
 };
 
@@ -44,7 +46,8 @@ export type TeamReport = {
 // GET /teams/:id/clocks item: a session with its owner
 export type TeamSession = Session & { user: Person };
 
-export type Correction = { clockIn: string; clockOut: string; reason: string };
+// breakTaken: sent only when the team has a break to take off
+export type Correction = { clockIn: string; clockOut: string; reason: string; breakTaken?: boolean };
 
 // Every team query starts with this key: a correction refreshes them all
 export const TEAMS_KEY = ['teams'] as const;

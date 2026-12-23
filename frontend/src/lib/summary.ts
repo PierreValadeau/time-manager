@@ -6,26 +6,40 @@ import { MY_CLOCKS_KEY, type Paginated, type Session } from './clocks';
 export type PeriodSummary = {
   period: string;
   workedMinutes: number;
+  autoBreakMinutes: number;
+  breakSkipped: boolean;
   firstClockIn: string;
   lastClockOut: string | null;
   sessions: number;
   status: 'open' | 'closed';
 };
 
+export type DayOff = { day: string; reason: 'leave' | 'holiday' };
+
+export const DAY_OFF_LABELS: Record<DayOff['reason'], string> = {
+  leave: 'Congé',
+  holiday: 'Jour férié',
+};
+
 export type HoursSummary = {
   from: string;
   to: string;
   totalMinutes: number;
+  // Monday to Friday only
+  daysOff: DayOff[];
   periods: PeriodSummary[];
 };
 
 export type DayRow = {
   day: string;
   workedMinutes: number;
+  autoBreakMinutes: number;
+  breakSkipped: boolean;
   firstClockIn: string | null;
   lastClockOut: string | null;
   sessions: number;
   status: PeriodSummary['status'] | null;
+  off: DayOff['reason'] | null;
 };
 
 const OPEN_REFRESH_MS = 60_000;
@@ -71,23 +85,46 @@ export function useAnomalyCount(from: string, to: string) {
 }
 
 export function fillDays(
-  summary: Pick<HoursSummary, 'periods'>,
+  summary: Pick<HoursSummary, 'periods' | 'daysOff'>,
   days: readonly string[]
 ): DayRow[] {
   const byDay = new Map(summary.periods.map(period => [period.period, period]));
+  const offByDay = new Map(summary.daysOff.map(({ day, reason }) => [day, reason]));
   return days.map(day => {
+    const off = offByDay.get(day) ?? null;
     const period = byDay.get(day);
     if (!period)
       return {
         day,
         workedMinutes: 0,
+        autoBreakMinutes: 0,
+        breakSkipped: false,
         firstClockIn: null,
         lastClockOut: null,
         sessions: 0,
         status: null,
+        off,
       };
-    const { workedMinutes, firstClockIn, lastClockOut, sessions, status } = period;
-    return { day, workedMinutes, firstClockIn, lastClockOut, sessions, status };
+    const {
+      workedMinutes,
+      autoBreakMinutes,
+      breakSkipped,
+      firstClockIn,
+      lastClockOut,
+      sessions,
+      status,
+    } = period;
+    return {
+      day,
+      workedMinutes,
+      autoBreakMinutes,
+      breakSkipped,
+      firstClockIn,
+      lastClockOut,
+      sessions,
+      status,
+      off,
+    };
   });
 }
 

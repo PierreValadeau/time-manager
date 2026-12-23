@@ -5,6 +5,7 @@ import SearchForm from '../components/SearchForm';
 import TeamLoader from '../components/TeamLoader';
 import { Alert, Button, Table, useToast, type TableColumn } from '../components/ui';
 import { fullName, type Person } from '../lib/team';
+import { formatDuration } from '../lib/time';
 import {
   canManageTeam,
   errorMessage,
@@ -71,6 +72,10 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
       <p className="text-muted">
         Manager : {fullName(team.manager)}
         {team.manager.id === user.id && ' (vous)'}
+      </p>
+      <p className="text-muted">
+        Pause méridienne :{' '}
+        {team.breakMinutes ? formatDuration(team.breakMinutes) : 'aucune déduction automatique'}
       </p>
       {canManage && (
         <div className="team-actions">

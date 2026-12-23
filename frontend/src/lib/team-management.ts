@@ -9,12 +9,19 @@ export type Team = {
   id: string;
   name: string;
   description: string | null;
+  // Lunch break in minutes, null when nothing is taken off automatically
+  breakMinutes: number | null;
   manager: Person;
   members: Person[];
 };
 
 // Body of POST /teams and PUT /teams/:id
-export type TeamInput = { name: string; description: string | null; managerId: string };
+export type TeamInput = {
+  name: string;
+  description: string | null;
+  managerId: string;
+  breakMinutes: number | null;
+};
 
 // GET /users item: the fields a manager gets for anyone
 export type UserListItem = Person & { role: Role };
