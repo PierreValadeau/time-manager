@@ -71,8 +71,10 @@ export function weeklyReferenceMinutes(): number {
 // Read at call time; a missing or invalid value must fail before anything is written
 export function frontendUrl(): string {
   const value = process.env.FRONTEND_URL;
-  if (!value || !URL.canParse(value)) {
-    throw new Error('FRONTEND_URL must be set to a valid URL');
+  // URL.canParse('localhost:5173') is true: "localhost:" is read as the scheme
+  const protocol = value && URL.canParse(value) ? new URL(value).protocol : undefined;
+  if (!value || (protocol !== 'http:' && protocol !== 'https:')) {
+    throw new Error('FRONTEND_URL must be an http or https URL, e.g. http://localhost:5173');
   }
   return value.replace(/\/+$/, '');
 }
