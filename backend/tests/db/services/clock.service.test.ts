@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
+import { anonymizeUser } from '../../../src/services/user.service';
 import { sessionStatus, type SessionStatus } from '../../../src/services/hours.service';
 import {
   correctClock,
@@ -262,6 +263,24 @@ describe('correctClock (PostgreSQL)', () => {
 
     expect(next.action).toBe('clockIn');
     expect(await prisma.clock.count({ where: { userId, clockOut: null } })).toBe(1);
+  });
+
+  it('answers 404 for a session of an anonymized account, to the admin and the former manager', async () => {
+    const forgotten = await forgottenSession();
+    const admin = { id: manager.id, role: 'admin' as const };
+    // The real anonymization: it also removes the employee from the manager's team
+    await anonymizeUser(admin, userId);
+
+    for (const caller of [admin, manager]) {
+      await expect(correctClock(caller, forgotten.id, correction, NOW, THRESHOLD_HOURS)).rejects.toMatchObject({
+        status: 404,
+        message: 'Utilisateur introuvable',
+      });
+    }
+    expect(await prisma.clock.findUniqueOrThrow({ where: { id: forgotten.id } })).toMatchObject({
+      clockOut: forgotten.clockOut,
+      correctedById: null,
+    });
   });
 
   it('never lets two concurrent corrections overlap each other', async () => {

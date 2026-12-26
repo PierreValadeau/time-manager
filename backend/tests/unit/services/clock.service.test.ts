@@ -371,7 +371,7 @@ describe('correctClock', () => {
   };
 
   beforeEach(() => {
-    findClockMock.mockResolvedValue({ userId: USER_ID });
+    findClockMock.mockResolvedValue({ userId: USER_ID, user: { deletedAt: null } });
     findMembershipMock.mockResolvedValue({ teamId: 'team-id' });
     findFirstMock.mockResolvedValue(null);
     queryRawMock.mockResolvedValue([{ id: USER_ID }]);
@@ -428,7 +428,7 @@ describe('correctClock', () => {
   });
 
   it('lets a manager correct their own session, without a team lookup', async () => {
-    findClockMock.mockResolvedValue({ userId: 'manager-id' });
+    findClockMock.mockResolvedValue({ userId: 'manager-id', user: { deletedAt: null } });
     findMembershipMock.mockResolvedValue(null);
 
     await correctClock(MANAGER, 'clock-id', body, NOW, 14);
@@ -485,6 +485,7 @@ describe('correctClock', () => {
     expect(queryRawMock).toHaveBeenCalledTimes(1);
     // Tagged template: the user id is a bound parameter, not concatenated SQL
     expect(queryRawMock.mock.calls[0].slice(1)).toEqual([USER_ID]);
+    expect(queryRawMock.mock.calls[0][0].join('?')).toMatch(/deleted_at IS NULL FOR NO KEY UPDATE/);
     expect(findFirstMock).toHaveBeenCalledWith({
       where: {
         userId: USER_ID,
@@ -495,6 +496,30 @@ describe('correctClock', () => {
       select: { id: true },
     });
     expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(findFirstMock.mock.invocationCallOrder[0]);
+  });
+
+  it('answers 404 to their former manager when the owner is anonymized, before any scope check', async () => {
+    findClockMock.mockResolvedValue({ userId: USER_ID, user: { deletedAt: new Date('2026-10-07T10:00:00Z') } });
+    // Anonymization removed the employee from the manager's team
+    findMembershipMock.mockResolvedValue(null);
+
+    await expect(correctClock(MANAGER, 'clock-id', body, NOW, 14)).rejects.toMatchObject({
+      status: 404,
+      message: 'Utilisateur introuvable',
+    });
+    expect(findMembershipMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 when the owner is anonymized between the lookup and the lock', async () => {
+    queryRawMock.mockResolvedValue([]);
+
+    await expect(correctClock(ADMIN, 'clock-id', body, NOW, 14)).rejects.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+    });
+    expect(findFirstMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it('answers 409 when the corrected session would overlap another one', async () => {
