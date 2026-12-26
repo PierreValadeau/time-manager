@@ -7,15 +7,22 @@ import prisma from '../../../src/lib/prisma';
 import { ACCESS_TOKEN_COOKIE, signAccessToken } from '../../../src/lib/jwt';
 
 // with only the database mocked
-vi.mock('../../../src/lib/prisma', () => ({
-  default: {
+vi.mock('../../../src/lib/prisma', () => {
+  const client = {
     user: { findUnique: vi.fn() },
     team: { create: vi.fn(), findMany: vi.fn(), count: vi.fn(), findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
-    teamMember: { upsert: vi.fn(), deleteMany: vi.fn() }
-  },
-}));
+    teamMember: { upsert: vi.fn(), deleteMany: vi.fn() },
+    // Lock taken inside the writes: an active manager by default
+    $queryRaw: vi.fn(async () => [{ role: 'manager' }]),
+    $transaction: vi.fn(),
+  };
+  // The transaction runs its callback on the same mocked client
+  client.$transaction.mockImplementation((fn: (tx: typeof client) => unknown) => fn(client));
+  return { default: client };
+});
 
 const findUserMock = prisma.user.findUnique as unknown as Mock;
+const queryRawMock = prisma.$queryRaw as unknown as Mock;
 const createTeamMock = prisma.team.create as unknown as Mock;
 const findTeamsMock = prisma.team.findMany as unknown as Mock;
 const findTeamMock = prisma.team.findUnique as unknown as Mock;
@@ -84,6 +91,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('JWT_SECRET', SECRET);
   findUserMock.mockResolvedValue({ role: 'manager', deletedAt: null });
+  // Lock inside the writes: an active manager by default
+  queryRawMock.mockResolvedValue([{ role: 'manager' }]);
   createTeamMock.mockResolvedValue(dbTeam);
   findTeamsMock.mockResolvedValue([dbListTeam]);
   countTeamsMock.mockResolvedValue(1);
@@ -183,7 +192,7 @@ describe('POST /api/v1/teams: validation', () => {
   });
 
   it('answers 400 when managerId is not an active manager', async () => {
-    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'employee' }]);
     const res = await postTeam('admin', { ...body, managerId: OTHER_MANAGER_ID });
     expect(res.status).toBe(400);
     expect(createTeamMock).not.toHaveBeenCalled();
@@ -465,7 +474,7 @@ describe('DELETE /api/v1/teams/:id', () => {
 describe('PUT /api/v1/teams/:id/members/:userId', () => {
   beforeEach(() => {
     findTeamMock.mockResolvedValue({ ...dbTeam, managerId: 'manager-id' });
-    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'employee' }]);
     upsertMemberMock.mockResolvedValue({});
   });
 
@@ -493,7 +502,7 @@ describe('PUT /api/v1/teams/:id/members/:userId', () => {
   });
 
   it('answers 404 when the user does not exist', async () => {
-    findUserMock.mockResolvedValue(null);
+    queryRawMock.mockResolvedValue([]);
     expect((await memberRequest('PUT', 'manager')).status).toBe(404);
   });
 
@@ -509,7 +518,7 @@ describe('PUT /api/v1/teams/:id/members/:userId', () => {
   });
 
   it('answers 400 with the contract error format when the user is the admin', async () => {
-    findUserMock.mockResolvedValue({ role: 'admin', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'admin' }]);
 
     const res = await memberRequest('PUT', 'manager');
 

@@ -39,6 +39,40 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('login (PostgreSQL)', () => {
+  const email = 'camille.durand@trinity.com';
+  const password = 'Motdepasse-solide-42';
+
+  const createAccount = async (data: Partial<Prisma.UserCreateInput> = {}) =>
+    prisma.user.create({
+      data: { firstName: 'Camille', lastName: 'Durand', email, passwordHash: await hashPassword(password), ...data },
+    });
+
+  it('checks a real bcrypt hash and stores the hash of the refresh token it returns', async () => {
+    const user = await createAccount();
+
+    const result = await login({ email, password });
+
+    expect(result.user).toMatchObject({ id: user.id, email });
+    expect(result.user).not.toHaveProperty('passwordHash');
+    const rows = await prisma.refreshToken.findMany({ where: { userId: user.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ tokenHash: hashToken(result.refreshToken), revokedAt: null });
+    expect(rows[0].expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it.each([
+    ['a wrong password', {}, 'Mauvais-mot-de-passe-1'],
+    ['an anonymized account', { deletedAt: new Date() }, password],
+    ['an account without password yet', { passwordHash: null }, password],
+  ])('answers 401 for %s, and stores no token', async (_case, data, tried) => {
+    await createAccount(data);
+
+    await expect(login({ email, password: tried })).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    expect(await prisma.refreshToken.count()).toBe(0);
+  });
+});
+
 describe('refresh (PostgreSQL)', () => {
   it('rotates: the old token is revoked, the new one is stored as a hash and works', async () => {
     const { user, token } = await seed();

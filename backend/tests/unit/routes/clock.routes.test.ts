@@ -230,7 +230,7 @@ describe('PUT /api/v1/clocks/:id', () => {
   beforeEach(async () => {
     await Promise.all([CAMILLE, NADIA, ADMIN].map(id => userLimiter.resetKey(`user:${id}`)));
     findClockMock.mockImplementation(async ({ where }: { where: { id: string } }) =>
-      OWNERS[where.id] ? { userId: OWNERS[where.id] } : null
+      OWNERS[where.id] ? { userId: OWNERS[where.id], user: { deletedAt: null } } : null
     );
     findMembershipMock.mockImplementation(
       async ({ where }: { where: { userId: string; team: { managerId: string } } }) =>
@@ -238,7 +238,8 @@ describe('PUT /api/v1/clocks/:id', () => {
         where.userId === CAMILLE && where.team.managerId === NADIA ? { teamId: 'team-id' } : null
     );
     findFirstMock.mockResolvedValue(null);
-    queryRawMock.mockResolvedValue([]);
+    // Lock on the owner: an active account by default
+    queryRawMock.mockResolvedValue([{ id: CAMILLE }]);
     updateMock.mockImplementation(async ({ where, data }) => ({
       ...dbClock(OWNERS[where.id], data.clockIn),
       id: where.id,
@@ -307,6 +308,21 @@ describe('PUT /api/v1/clocks/:id', () => {
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ correctedById: NADIA }) })
     );
+  });
+
+  it.each([
+    ['the admin', admin],
+    ['their former manager', nadia],
+  ])('answers 404 to %s when the owner of the session is anonymized', async (_case, caller) => {
+    findClockMock.mockResolvedValue({ userId: CAMILLE, user: { deletedAt: new Date('2026-10-07T10:00:00Z') } });
+    // Anonymization removed Camille from Nadia's team
+    findMembershipMock.mockResolvedValue(null);
+
+    const res = await putClock(caller, CAMILLE_CLOCK);
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatchObject({ code: 'NOT_FOUND', message: 'Utilisateur introuvable' });
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it('answers 404 for an unknown session', async () => {

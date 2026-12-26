@@ -76,8 +76,8 @@ export async function login({ email, password }: LoginInput) {
 
     if (!user || user.deletedAt || !user.passwordHash || !valid) throw invalidCredentials(); 
 
-    const { passwordHash, deletedAt, ...profile } = user; 
-    if (deletedAt || !passwordHash) throw invalidCredentials(); 
+    // Taken out only to keep passwordHash out of the response (ignoreRestSiblings)
+    const { passwordHash, deletedAt, ...profile } = user;
  
     return { 
         accessToken: signAccessToken({ id: user.id, role: user.role }), 

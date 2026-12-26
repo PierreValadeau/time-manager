@@ -141,9 +141,9 @@ describe('weeklyReferenceMinutes', () => {
 });
 
 describe('frontendUrl', () => {
-  it('reads FRONTEND_URL', () => {
-    vi.stubEnv('FRONTEND_URL', 'http://front.test');
-    expect(frontendUrl()).toBe('http://front.test');
+  it.each(['http://front.test', 'https://front.test'])('reads FRONTEND_URL (%s)', url => {
+    vi.stubEnv('FRONTEND_URL', url);
+    expect(frontendUrl()).toBe(url);
   });
 
   // The links append /reset-password: a trailing slash would give //reset-password
@@ -156,6 +156,8 @@ describe('frontendUrl', () => {
     ['missing', undefined],
     ['empty', ''],
     ['not a URL', 'not a url'],
+    ['without scheme', 'localhost:5173'],
+    ['not http', 'ftp://front.test'],
   ])('throws when the variable is %s', (_label, value) => {
     vi.stubEnv('FRONTEND_URL', value);
     expect(() => frontendUrl()).toThrow('FRONTEND_URL');

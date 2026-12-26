@@ -12,7 +12,7 @@ import type {
 import {
   clockInRange,
   listSessions,
-  type HistoryOptions,
+  type ClockReadOptions,
   type Paginated,
   type SessionDto,
 } from './clock.service';
@@ -104,31 +104,21 @@ function resolveManagerId(actor: Caller, managerId: string | undefined) {
   return managerId ?? actor.id;
 }
 
-async function assertActiveManager(managerId: string): Promise<void> {
-  const manager = await prisma.user.findUnique({
-    where: { id: managerId },
-    select: { role: true, deletedAt: true },
-  });
+const invalidManager = () =>
+  new AppError(400, 'VALIDATION_ERROR', 'managerId doit désigner un manager actif', [
+    { field: 'managerId', issue: 'invalid' },
+  ]);
 
-  if (!manager || manager.deletedAt || manager.role !== 'manager') {
-    throw new AppError(400, 'VALIDATION_ERROR', 'managerId doit désigner un manager actif', [
-      { field: 'managerId', issue: 'invalid' },
-    ]);
-  }
-}
+const userNotFound = () => new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
 
-// Verify if the user is active: 404 if not or anonymized
-async function assertActiveUser(userId: string): Promise<{ role: UserRole }> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true, deletedAt: true },
-  });
-
-  if (!user || user.deletedAt) {
-    throw new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
-  }
-
-  return user;
+// Checked inside the write: an anonymization or demotion (FOR UPDATE) waits for us, or we see its result
+async function lockActiveUser(
+  tx: Prisma.TransactionClient,
+  userId: string
+): Promise<UserRole | undefined> {
+  const [row] = await tx.$queryRaw<{ role: UserRole }[]>`
+    SELECT role FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR SHARE`;
+  return row?.role;
 }
 
 // Any row, anonymized included, so its memberships can still be cleaned up
@@ -154,12 +144,11 @@ async function assertCanManageTeam(actor: Caller, teamId: string): Promise<void>
 
 export async function createTeam(actor: Caller, input: CreateTeamInput) {
   const managerId = resolveManagerId(actor, input.managerId);
-  await assertActiveManager(managerId);
 
   try {
-    const team = await prisma.team.create({
-      data: { ...input, managerId },
-      select: teamSelect,
+    const team = await prisma.$transaction(async tx => {
+      if ((await lockActiveUser(tx, managerId)) !== 'manager') throw invalidManager();
+      return tx.team.create({ data: { ...input, managerId }, select: teamSelect });
     });
     return toTeam(team);
   } catch (err) {
@@ -211,13 +200,11 @@ export async function getTeam(actor: Caller, teamId: string) {
 // PUT /teams/:id
 export async function updateTeam(actor: Caller, teamId: string, input: UpdateTeamInput) {
   await assertCanManageTeam(actor, teamId);
-  await assertActiveManager(input.managerId);
 
   try {
-    const team = await prisma.team.update({
-      where: { id: teamId },
-      data: input,
-      select: teamSelect,
+    const team = await prisma.$transaction(async tx => {
+      if ((await lockActiveUser(tx, input.managerId)) !== 'manager') throw invalidManager();
+      return tx.team.update({ where: { id: teamId }, data: input, select: teamSelect });
     });
     return toTeam(team);
   } catch (err) {
@@ -250,19 +237,21 @@ export async function deleteTeam(actor: Caller, teamId: string): Promise<void> {
 // PUT /teams/:id/members/:userId: idempotent
 export async function addTeamMember(actor: Caller, teamId: string, userId: string): Promise<void> {
   await assertCanManageTeam(actor, teamId);
-  const user = await assertActiveUser(userId);
 
-  // An admin in a team would give that team's manager rights over the admin account
-  if (!TEAM_MEMBER_ROLES.includes(user.role)) {
-    throw new AppError(400, 'VALIDATION_ERROR', "Ce compte ne peut pas être membre d'une équipe", [
-      { field: 'userId', issue: 'invalid' },
-    ]);
-  }
-
-  await prisma.teamMember.upsert({
-    where: { teamId_userId: { teamId, userId } },
-    create: { teamId, userId },
-    update: {},
+  await prisma.$transaction(async tx => {
+    const role = await lockActiveUser(tx, userId);
+    if (!role) throw userNotFound();
+    // An admin in a team would give that team's manager rights over the admin account
+    if (!TEAM_MEMBER_ROLES.includes(role)) {
+      throw new AppError(400, 'VALIDATION_ERROR', "Ce compte ne peut pas être membre d'une équipe", [
+        { field: 'userId', issue: 'invalid' },
+      ]);
+    }
+    await tx.teamMember.upsert({
+      where: { teamId_userId: { teamId, userId } },
+      create: { teamId, userId },
+      update: {},
+    });
   });
 }
 
@@ -289,7 +278,7 @@ export async function getTeamSummary(
   actor: Caller,
   teamId: string,
   query: TeamSummaryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<TeamSummary> {
   const { from, to } = query;
   const { now, anomalyThresholdHours, timezone } = options;
@@ -361,7 +350,7 @@ export async function listTeamSessions(
   actor: Caller,
   teamId: string,
   filters: ClockHistoryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<Paginated<TeamSessionDto>> {
   const team = await prisma.team.findUnique({
     where: { id: teamId },

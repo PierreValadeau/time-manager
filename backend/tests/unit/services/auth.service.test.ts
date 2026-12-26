@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { inspect } from 'node:util';
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import { hashPassword, verifyPassword } from '../../../src/lib/password';
@@ -451,7 +452,10 @@ describe('forgotPassword', () => {
       await expect(forgotPassword(forgot)).resolves.toBeUndefined();
 
       expect(error).toHaveBeenCalledWith(expect.stringContaining('001'), expect.any(Error));
-      expect(JSON.stringify(error.mock.calls)).not.toContain(sentToken());
+      // inspect, not JSON.stringify: an Error serializes to {} and would hide its message
+      const logged = error.mock.calls.flat().map(arg => inspect(arg, { depth: null })).join('\n');
+      expect(logged).toContain('smtp down');
+      expect(logged).not.toContain(sentToken());
     });
   });
 

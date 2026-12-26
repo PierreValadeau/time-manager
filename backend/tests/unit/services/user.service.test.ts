@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import crypto from 'node:crypto';
+import { inspect } from 'node:util';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../src/lib/prisma';
-import { hashToken } from '../../../src/lib/token';
 import { sendSetupLink } from '../../../src/services/mail.service';
 import { anonymizeUser, createUser, getUser, listUsers, updateUser, userSelect } from '../../../src/services/user.service';
 import type { Caller } from '../../../src/services/scope.service';
@@ -175,7 +176,10 @@ describe('createUser: mail failure', () => {
 
     await createUser(admin, input);
     const token = sentLink().searchParams.get('token')!;
-    expect(JSON.stringify(consoleError.mock.calls)).not.toContain(token);
+    // inspect, not JSON.stringify: an Error serializes to {} and would hide its message
+    const logged = consoleError.mock.calls.flat().map(arg => inspect(arg, { depth: null })).join('\n');
+    expect(logged).toContain('SMTP down');
+    expect(logged).not.toContain(token);
     consoleError.mockRestore();
   });
 });
@@ -192,7 +196,8 @@ describe('createUser: setup link', () => {
     const token = sentLink().searchParams.get('token')!;
     const { tokenHash } = createdData().passwordResetTokens.create;
 
-    expect(tokenHash).toBe(hashToken(token));
+    // Computed here, not with hashToken: the test must not reuse the code it checks
+    expect(tokenHash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
     expect(tokenHash).not.toBe(token);
   });
 

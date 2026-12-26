@@ -172,7 +172,7 @@ export type Paginated<T> = {
   meta: { page: number; limit: number; total: number };
 };
 
-export type HistoryOptions = {
+export type ClockReadOptions = {
   now: Date;
   anomalyThresholdHours: number;
   timezone: string;
@@ -197,7 +197,7 @@ function statusCondition(
 export async function listSessions(
   userIds: string | string[],
   filters: ClockHistoryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<Paginated<SessionDto>> {
   const { from, to, status, page, limit } = filters;
   const { now, anomalyThresholdHours, timezone } = options;
@@ -249,7 +249,7 @@ export type ClockSummary = HoursSummary & {
 export async function getClockSummary(
   userId: string,
   query: ClockSummaryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<ClockSummary> {
   const { from, to, groupBy } = query;
   const { now, anomalyThresholdHours, timezone } = options;
@@ -281,6 +281,15 @@ function assertPast(clockOut: Date, now: Date): void {
       { field: 'clockOut', issue: 'too_big' },
     ]);
   }
+}
+
+const userNotFound = () => new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
+
+// Serializes hand-written sessions of one employee; NO KEY UPDATE lets the clocks FK through. Anonymized: 404
+async function lockActiveEmployee(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  const [owner] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR NO KEY UPDATE`;
+  if (!owner) throw userNotFound();
 }
 
 // Sessions are [clockIn, clockOut): touching sessions do not overlap, an open session
@@ -320,9 +329,11 @@ export async function correctClock(
   // A missing session is a 404, not a 403 (same order as authorizeClockRead)
   const existing = await prisma.clock.findUnique({
     where: { id: clockId },
-    select: { userId: true },
+    select: { userId: true, user: { select: { deletedAt: true } } },
   });
   if (!existing) throw new AppError(404, 'NOT_FOUND', 'Session introuvable');
+  // Before the scope: an anonymized account has left its teams, its manager would get a 403
+  if (existing.user.deletedAt) throw userNotFound();
 
   // A manager may correct their own clocks (team decision), even outside any team they manage;
   // correctedById then equals the owner, so self-corrections stay visible
@@ -333,9 +344,7 @@ export async function correctClock(
   assertPast(clockOut, now);
 
   const updated = await prisma.$transaction(async tx => {
-    // Locks the employee: two corrections of the same employee cannot both pass the
-    // overlap check below and then overlap each other
-    await tx.$queryRaw`SELECT id FROM users WHERE id = ${existing.userId}::uuid FOR UPDATE`;
+    await lockActiveEmployee(tx, existing.userId);
     await assertNoOverlap(tx, existing.userId, clockIn, clockOut, clockId);
 
     // A concurrent POST /clocks closing this session waits for this UPDATE, then matches
@@ -355,8 +364,6 @@ export async function correctClock(
   // correctedById is set: the session leaves the anomaly state, even beyond the threshold
   return toSessionDto(updated, now, anomalyThresholdHours);
 }
-
-const userNotFound = () => new AppError(404, 'NOT_FOUND', 'Utilisateur introuvable');
 
 // POST /users/:id/clocks: same callers as PUT /clocks/:id, for a day the employee never clocked.
 // Traced like a correction (corrected_by, correction_reason)
@@ -385,11 +392,7 @@ export async function createClock(
   assertPast(clockOut, now);
 
   const created = await prisma.$transaction(async tx => {
-    // NO KEY UPDATE, like the leaves: it does not block the KEY SHARE lock of the INSERT
-    // on clocks, and waits for an anonymization in progress
-    const [owner] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR NO KEY UPDATE`;
-    if (!owner) throw userNotFound();
+    await lockActiveEmployee(tx, userId);
     await assertNoOverlap(tx, userId, clockIn, clockOut);
 
     // Same break as a clock-in made today
