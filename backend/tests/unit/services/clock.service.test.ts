@@ -76,6 +76,7 @@ beforeEach(() => {
 describe('toggleClock', () => {
   beforeEach(() => {
     queryRawMock.mockResolvedValue([{ deleted_at: null }]);
+    countMock.mockResolvedValue(0);
   });
 
   it('records the break answer when clocking out', async () => {
@@ -208,6 +209,14 @@ describe('toggleClock', () => {
     createMock.mockRejectedValue(uniqueViolation());
 
     await expect(toggleClock(USER_ID, NOW, 14)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+  });
+
+  it('answers 409 when a later request closed a session after this now', async () => {
+    findFirstMock.mockResolvedValue(null);
+    countMock.mockResolvedValue(1);
+
+    await expect(toggleClock(USER_ID, NOW, 14)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(countMock).toHaveBeenCalledWith({ where: { userId: USER_ID, clockOut: { gt: NOW } } });
   });
 
   it('lets other database errors through', async () => {

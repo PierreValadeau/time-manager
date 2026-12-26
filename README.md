@@ -44,6 +44,8 @@ npm run test:db        # DB tests only
 npm run test:coverage  # all tests + coverage report in backend/coverage
 ```
 
+`backend/tests/db/routes` calls every API route over HTTP against that database: the route-by-route coverage (nominal, 401, 403) and the reasons for the cases left out are in [docs/integration-tests.md](docs/integration-tests.md).
+
 The CI runs `npm run test:coverage` against a PostgreSQL service and fails below the thresholds set in `backend/vitest.config.mts`. The HTML report is uploaded as the `backend-coverage` artifact.
 
 Accessibility audit (axe in Chromium, WCAG 2.2 AA, desktop and mobile), also run by the CI on every PR:
