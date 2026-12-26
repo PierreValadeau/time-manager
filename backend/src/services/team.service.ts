@@ -12,7 +12,7 @@ import type {
 import {
   clockInRange,
   listSessions,
-  type HistoryOptions,
+  type ClockReadOptions,
   type Paginated,
   type SessionDto,
 } from './clock.service';
@@ -289,7 +289,7 @@ export async function getTeamSummary(
   actor: Caller,
   teamId: string,
   query: TeamSummaryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<TeamSummary> {
   const { from, to } = query;
   const { now, anomalyThresholdHours, timezone } = options;
@@ -361,7 +361,7 @@ export async function listTeamSessions(
   actor: Caller,
   teamId: string,
   filters: ClockHistoryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<Paginated<TeamSessionDto>> {
   const team = await prisma.team.findUnique({
     where: { id: teamId },

@@ -172,7 +172,7 @@ export type Paginated<T> = {
   meta: { page: number; limit: number; total: number };
 };
 
-export type HistoryOptions = {
+export type ClockReadOptions = {
   now: Date;
   anomalyThresholdHours: number;
   timezone: string;
@@ -197,7 +197,7 @@ function statusCondition(
 export async function listSessions(
   userIds: string | string[],
   filters: ClockHistoryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<Paginated<SessionDto>> {
   const { from, to, status, page, limit } = filters;
   const { now, anomalyThresholdHours, timezone } = options;
@@ -249,7 +249,7 @@ export type ClockSummary = HoursSummary & {
 export async function getClockSummary(
   userId: string,
   query: ClockSummaryQuery,
-  options: HistoryOptions
+  options: ClockReadOptions
 ): Promise<ClockSummary> {
   const { from, to, groupBy } = query;
   const { now, anomalyThresholdHours, timezone } = options;
