@@ -50,6 +50,7 @@ jobs:
       - run: npm audit --audit-level=high
       # The Prisma client types (UserRole, models) are needed by the typecheck
       - run: npx prisma generate
+      # src with the build settings, then src + tests + Prisma scripts (tsconfig.test.json)
       - run: npm run typecheck
       - run: npm run lint
       - run: npx prisma migrate deploy
@@ -89,6 +90,7 @@ jobs:
       - run: npm ci
       # Fails on high or critical advisories in the dependency tree
       - run: npm audit --audit-level=high
+      # tsc -b: app, tests (tsconfig.test.json) and Node configs with e2e
       - run: npm run typecheck
       - run: npm run lint
       # axe and contrast tests back the AA level
