@@ -1,0 +1,9 @@
+{
+  // Typecheck only: the build keeps tsconfig.json (src -> dist)
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["src", "tests", "vitest.config.mts", "prisma.config.ts", "prisma/*.ts"]
+}

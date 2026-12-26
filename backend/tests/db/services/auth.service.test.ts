@@ -497,16 +497,17 @@ describe('forgotPassword and resetPassword (PostgreSQL)', () => {
 
   // Ticket, criterion 4: the account setup link goes through the reset mechanism (contract, section 3)
   it('lets a new employee set a first password with the setup link, then log in', async () => {
+    const email = 'jean.dupont@trinity.com';
     const employee = await createUser(
       { id: 'admin-id', role: 'admin' },
-      { firstName: 'Jean', lastName: 'Dupont', email: 'jean.dupont@trinity.com', role: 'employee' },
+      { firstName: 'Jean', lastName: 'Dupont', email, role: 'employee' },
     );
     const link = vi.mocked(sendSetupLink).mock.lastCall![1];
     const token = new URL(link).searchParams.get('token')!;
 
     await resetPassword({ token, newPassword: NEW });
 
-    const session = await login({ email: employee.email, password: NEW });
+    const session = await login({ email, password: NEW });
     expect(session.user.id).toBe(employee.id);
   });
 });

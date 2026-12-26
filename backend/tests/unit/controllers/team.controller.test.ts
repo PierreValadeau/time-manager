@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
-import type { Request, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
+import type { Caller } from '../../../src/services/scope.service';
 import AppError from '../../../src/errors/AppError';
 import { createTeam, getTeam, listTeams, updateTeam, deleteTeam, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
 import { createTeamHandler, listTeamsHandler, getTeamHandler, updateTeamHandler, deleteTeamHandler, addTeamMemberHandler, removeTeamMemberHandler } from '../../../src/controllers/team.controller';
@@ -33,27 +34,21 @@ const makeRes = () => {
   return res;
 };
 
-const call = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(createTeamHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
+// Only what the handlers read; validate() has already parsed query and body (numbers, not strings).
+// P comes from the handler itself: a wrong or missing route param fails the typecheck
+type FakeRequest<P> = { user?: Caller; params?: P; query?: object; body?: unknown };
+type Res = ReturnType<typeof makeRes>;
 
-const callList = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(listTeamsHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
+const run = <P>(handler: RequestHandler<P>, req: FakeRequest<P>, res: Res = makeRes()) =>
+  Promise.resolve(handler(req as unknown as Request<P>, res as unknown as Response, vi.fn())).then(() => res);
 
-const callGet = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(getTeamHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
-
-const callUpdate = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(updateTeamHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
-
-const callDelete = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(deleteTeamHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
-
-const callAddMember = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(addTeamMemberHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
-
-const callRemoveMember = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(removeTeamMemberHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
-
+const call = (req: FakeRequest<Parameters<typeof createTeamHandler>[0]['params']>, res?: Res) => run(createTeamHandler, req, res);
+const callList = (req: FakeRequest<Parameters<typeof listTeamsHandler>[0]['params']>, res?: Res) => run(listTeamsHandler, req, res);
+const callGet = (req: FakeRequest<Parameters<typeof getTeamHandler>[0]['params']>, res?: Res) => run(getTeamHandler, req, res);
+const callUpdate = (req: FakeRequest<Parameters<typeof updateTeamHandler>[0]['params']>, res?: Res) => run(updateTeamHandler, req, res);
+const callDelete = (req: FakeRequest<Parameters<typeof deleteTeamHandler>[0]['params']>, res?: Res) => run(deleteTeamHandler, req, res);
+const callAddMember = (req: FakeRequest<Parameters<typeof addTeamMemberHandler>[0]['params']>, res?: Res) => run(addTeamMemberHandler, req, res);
+const callRemoveMember = (req: FakeRequest<Parameters<typeof removeTeamMemberHandler>[0]['params']>, res?: Res) => run(removeTeamMemberHandler, req, res);
 
 beforeEach(() => {
   vi.clearAllMocks();

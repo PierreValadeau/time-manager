@@ -58,6 +58,8 @@ const clock = (clockIn: string, clockOut: string | null = null) => ({
   clockOut: clockOut ? new Date(clockOut) : null,
   correctedById: null,
   correctionReason: null,
+  breakMinutes: 0,
+  breakSkipped: false,
   createdAt: new Date(clockIn),
   updatedAt: new Date(clockIn),
 });
@@ -224,6 +226,8 @@ describe('toSessionDto', () => {
       clockIn: new Date('2026-10-07T07:00:00Z'),
       clockOut: new Date('2026-10-07T15:30:59Z'),
       workedMinutes: 510,
+      breakMinutes: 0,
+      breakSkipped: false,
       status: 'closed',
     });
   });
@@ -398,6 +402,8 @@ describe('correctClock', () => {
       clockIn: body.clockIn,
       clockOut: body.clockOut,
       workedMinutes: 510,
+      breakMinutes: 0,
+      breakSkipped: false,
       status: 'closed',
     });
   });

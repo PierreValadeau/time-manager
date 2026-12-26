@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
-import type { Request, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
+import type { Caller } from '../../../src/services/scope.service';
 import AppError from '../../../src/errors/AppError';
 import { createUser, getUser, listUsers, updateUser } from '../../../src/services/user.service';
 import {
@@ -31,22 +32,18 @@ const makeRes = () => {
   return res;
 };
 
-const call = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(createUserHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
+// Only what the handlers read; validate() has already parsed query and body (numbers, not strings).
+// P comes from the handler itself: a wrong or missing route param fails the typecheck
+type FakeRequest<P> = { user?: Caller; params?: P; query?: object; body?: unknown };
+type Res = ReturnType<typeof makeRes>;
 
-const callList = (req: Partial<Request>, res = makeRes()) =>
-  Promise.resolve(listUsersHandler(req as Request, res as unknown as Response, vi.fn())).then(() => res);
+const run = <P>(handler: RequestHandler<P>, req: FakeRequest<P>, res: Res = makeRes()) =>
+  Promise.resolve(handler(req as unknown as Request<P>, res as unknown as Response, vi.fn())).then(() => res);
 
-// The :id handlers are typed RequestHandler<{ id: string }>, hence the Request<{ id: string }> cast
-const callGet = (req: Partial<Request<{ id: string }>>, res = makeRes()) =>
-  Promise.resolve(
-    getUserHandler(req as Request<{ id: string }>, res as unknown as Response, vi.fn()),
-  ).then(() => res);
-
-const callUpdate = (req: Partial<Request<{ id: string }>>, res = makeRes()) =>
-  Promise.resolve(
-    updateUserHandler(req as Request<{ id: string }>, res as unknown as Response, vi.fn()),
-  ).then(() => res);
+const call = (req: FakeRequest<Parameters<typeof createUserHandler>[0]['params']>, res?: Res) => run(createUserHandler, req, res);
+const callList = (req: FakeRequest<Parameters<typeof listUsersHandler>[0]['params']>, res?: Res) => run(listUsersHandler, req, res);
+const callGet = (req: FakeRequest<Parameters<typeof getUserHandler>[0]['params']>, res?: Res) => run(getUserHandler, req, res);
+const callUpdate = (req: FakeRequest<Parameters<typeof updateUserHandler>[0]['params']>, res?: Res) => run(updateUserHandler, req, res);
 
 beforeEach(() => {
   vi.clearAllMocks();
