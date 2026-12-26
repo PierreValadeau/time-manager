@@ -9,7 +9,15 @@ import { userLimiter } from '../../../src/middlewares/rateLimit';
 // The real app (middlewares, route, controller, service), with the database mocked
 vi.mock('../../../src/lib/prisma', () => {
   const client = {
-    clock: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn(), create: vi.fn() },
+    clock: {
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      updateMany: vi.fn(),
+      update: vi.fn(),
+      create: vi.fn(),
+      // No session closed after now: the clock-in goes through
+      count: vi.fn().mockResolvedValue(0),
+    },
     teamMember: { findFirst: vi.fn() },
     team: { aggregate: vi.fn().mockResolvedValue({ _min: { breakMinutes: null } }) },
     $transaction: vi.fn(),

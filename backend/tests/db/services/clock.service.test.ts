@@ -82,6 +82,23 @@ describe('toggleClock (PostgreSQL)', () => {
       clockOut: null,
     });
   });
+
+  it('refuses to open a session that starts before the end of the previous one', async () => {
+    // Deterministic replay of the race: this request read now at 08:00:00.000, then a
+    // later one closed the open session at 08:00:00.002 before its transaction started
+    await prisma.clock.create({
+      data: {
+        userId,
+        clockIn: new Date('2026-10-07T07:00:00Z'),
+        clockOut: new Date('2026-10-07T08:00:00.002Z'),
+      },
+    });
+
+    await expect(
+      toggleClock(userId, new Date('2026-10-07T08:00:00.000Z'), THRESHOLD_HOURS)
+    ).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(await prisma.clock.count({ where: { userId } })).toBe(1);
+  });
 });
 
 describe('listSessions (PostgreSQL)', () => {

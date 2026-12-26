@@ -111,6 +111,10 @@ export async function toggleClock(
       const created = await tx.clock.create({
         data: { userId, clockIn: now, breakMinutes: await teamBreakMinutes(tx, userId) },
       });
+      // A later request closed a session after this now: clocking in at now would overlap it.
+      // Checked after the insert: from then on the unique index holds back any other clock-in
+      const closedLater = await tx.clock.count({ where: { userId, clockOut: { gt: now } } });
+      if (closedLater > 0) throw concurrentClock();
       return { action: 'clockIn', session: toSessionDto(created, now, anomalyThresholdHours) };
     });
   } catch (err) {
