@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import prisma from '../../../src/lib/prisma';
 import AppError from '../../../src/errors/AppError';
+import { anonymizeUser } from '../../../src/services/user.service';
 import { createTeam, deleteTeam, getTeam, getTeamSummary, listTeams, listTeamSessions, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
 
 // Real database, nothing mocked: the cascade and the unique constraint come from PostgreSQL
@@ -257,5 +258,43 @@ describe('listTeamSessions (PostgreSQL)', () => {
         user: { id: member.id, firstName: 'Test', lastName: 'employee' },
       }),
     ]);
+  });
+});
+
+// Run side by side several times: whichever passes first, the other one sees its result
+describe('anonymization against team writes (PostgreSQL)', () => {
+  const ROUNDS = 10;
+
+  it('never leaves an anonymized account as a team member', async () => {
+    const manager = await createUser('manager@trinity.com', 'manager');
+    const team = await prisma.team.create({ data: { name: 'Support', managerId: manager.id } });
+
+    for (let round = 0; round < ROUNDS; round++) {
+      const employee = await createUser(`employee-${round}@trinity.com`, 'employee');
+      await Promise.allSettled([
+        addTeamMember(admin, team.id, employee.id),
+        anonymizeUser(admin, employee.id),
+      ]);
+
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: employee.id } })).toMatchObject({
+        deletedAt: expect.any(Date),
+      });
+      expect(await prisma.teamMember.count({ where: { userId: employee.id } })).toBe(0);
+    }
+  });
+
+  it('never gives a team to an anonymized manager', async () => {
+    for (let round = 0; round < ROUNDS; round++) {
+      const manager = await createUser(`manager-${round}@trinity.com`, 'manager');
+      const results = await Promise.allSettled([
+        createTeam(admin, { name: `Team ${round}`, managerId: manager.id }),
+        anonymizeUser(admin, manager.id),
+      ]);
+
+      // Exactly one wins: the team (anonymization refused, 409) or the anonymization (team refused, 400)
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      const anonymized = (await prisma.user.findUniqueOrThrow({ where: { id: manager.id } })).deletedAt !== null;
+      expect(await prisma.team.count({ where: { managerId: manager.id } })).toBe(anonymized ? 0 : 1);
+    }
   });
 });

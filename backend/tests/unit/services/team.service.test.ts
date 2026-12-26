@@ -4,13 +4,19 @@ import prisma from '../../../src/lib/prisma';
 import { createTeam, listTeams, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember } from '../../../src/services/team.service';
 import { isTeamManager, type Caller } from '../../../src/services/scope.service';
 
-vi.mock('../../../src/lib/prisma', () => ({
-  default: {
+vi.mock('../../../src/lib/prisma', () => {
+  const client = {
     user: { findUnique: vi.fn() },
     team: { create: vi.fn(), findMany: vi.fn(), count: vi.fn(), findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
     teamMember: { upsert: vi.fn(), deleteMany: vi.fn() },
-  },
-}));
+    // Lock taken inside the writes: an active manager by default
+    $queryRaw: vi.fn(async () => [{ role: 'manager' }]),
+    $transaction: vi.fn(),
+  };
+  // The transaction runs its callback on the same mocked client
+  client.$transaction.mockImplementation((fn: (tx: typeof client) => unknown) => fn(client));
+  return { default: client };
+});
 vi.mock('../../../src/services/scope.service', () => ({ isTeamManager: vi.fn() }));
 
 const findUserMock = prisma.user.findUnique as unknown as Mock;
@@ -27,6 +33,8 @@ const deleteMembersMock = prisma.teamMember.deleteMany as unknown as Mock;
 
 const admin: Caller = { id: 'admin-id', role: 'admin' };
 const manager: Caller = { id: 'manager-id', role: 'manager' };
+
+const queryRawMock = prisma.$queryRaw as unknown as Mock;
 
 const createdManagerId = () => createTeamMock.mock.lastCall![0].data.managerId;
 
@@ -59,6 +67,8 @@ beforeEach(() => {
   vi.clearAllMocks();
 
   findUserMock.mockResolvedValue({ role: 'manager', deletedAt: null });
+  // Lock inside the writes: an active manager by default
+  queryRawMock.mockResolvedValue([{ role: 'manager' }]);
   createTeamMock.mockResolvedValue(dbTeam);
 });
 
@@ -91,7 +101,7 @@ describe('createTeam: managerId', () => {
   });
 
   it('answers 400 when its an unknown managerId', async () => {
-    findUserMock.mockResolvedValueOnce(null);
+    queryRawMock.mockResolvedValueOnce([]);
 
     await expect(
       createTeam(admin, { name: 'Team A', managerId: 'unknownId' }),
@@ -104,7 +114,8 @@ describe('createTeam: managerId', () => {
   });
 
   it('answers 400 for a deleted account', async () => {
-    findUserMock.mockResolvedValueOnce({ role: 'manager', deletedAt: new Date() });
+    // deleted_at IS NULL in the lock: an anonymized account gives no row
+    queryRawMock.mockResolvedValueOnce([]);
 
     await expect(
       createTeam(admin, { name: 'Team A', managerId: 'deleted-manager-id' }),
@@ -117,7 +128,7 @@ describe('createTeam: managerId', () => {
   });
 
   it('answers 400 when managerId is not a manager', async () => {
-    findUserMock.mockResolvedValueOnce({ role: 'employee', deletedAt: null });
+    queryRawMock.mockResolvedValueOnce([{ role: 'employee' }]);
 
     await expect(
       createTeam(admin, { name: 'Team A', managerId: 'employee-id' }),
@@ -274,11 +285,11 @@ describe('updateTeam', () => {
   it('checks rights before the new manager (no probing of manager ids)', async () => {
     isTeamManagerMock.mockResolvedValue(false);
     await expect(updateTeam(manager, 'team-id', input)).rejects.toMatchObject({ status: 403 });
-    expect(findUserMock).not.toHaveBeenCalled();
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it('answers 400 when the new manager is not an active manager', async () => {
-    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'employee' }]);
     await expect(updateTeam(admin, 'team-id', input)).rejects.toMatchObject({ status: 400 });
     expect(updateTeamMock).not.toHaveBeenCalled();
   });
@@ -359,7 +370,7 @@ describe('addTeamMember', () => {
   beforeEach(() => {
     findTeamMock.mockResolvedValue({ id: 'team-id' });
     isTeamManagerMock.mockResolvedValue(true);
-    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'employee' }]);
     upsertMemberMock.mockResolvedValue({});
   });
 
@@ -381,17 +392,17 @@ describe('addTeamMember', () => {
   it('answers 403 to a manager of another team, before looking the user up', async () => {
     isTeamManagerMock.mockResolvedValue(false);
     await expect(addTeamMember(manager, 'team-id', 'user-id')).rejects.toMatchObject({ status: 403 });
-    expect(findUserMock).not.toHaveBeenCalled();
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it('answers 404 when the user does not exist', async () => {
-    findUserMock.mockResolvedValue(null);
+    queryRawMock.mockResolvedValue([]);
     await expect(addTeamMember(manager, 'team-id', 'missing-id')).rejects.toMatchObject({ status: 404 });
     expect(upsertMemberMock).not.toHaveBeenCalled();
   });
 
   it('answers 404 for an anonymized user', async () => {
-    findUserMock.mockResolvedValue({ role: 'employee', deletedAt: new Date() });
+    queryRawMock.mockResolvedValue([]);
     await expect(addTeamMember(manager, 'team-id', 'user-id')).rejects.toMatchObject({ status: 404 });
   });
 
@@ -400,7 +411,7 @@ describe('addTeamMember', () => {
     ['the admin', admin],
   ])('refuses the admin account as a member, even when %s adds it (400)', async (_label, actor) => {
     // A member admin would give the team manager rights over the admin account
-    findUserMock.mockResolvedValue({ role: 'admin', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'admin' }]);
 
     await expect(addTeamMember(actor, 'team-id', 'admin-id')).rejects.toMatchObject({
       status: 400,
@@ -411,7 +422,7 @@ describe('addTeamMember', () => {
   });
 
   it('accepts a manager as a member of another team', async () => {
-    findUserMock.mockResolvedValue({ role: 'manager', deletedAt: null });
+    queryRawMock.mockResolvedValue([{ role: 'manager' }]);
     await addTeamMember(manager, 'team-id', 'other-manager-id');
     expect(upsertMemberMock).toHaveBeenCalled();
   });
@@ -458,5 +469,52 @@ describe('removeTeamMember', () => {
   it('answers 404 when the user does not exist', async () => {
     findUserMock.mockResolvedValue(null);
     await expect(removeTeamMember(manager, 'team-id', 'missing-id')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('team writes: account checked under a lock', () => {
+  beforeEach(() => {
+    findTeamMock.mockResolvedValue({ id: 'team-id' });
+    isTeamManagerMock.mockResolvedValue(true);
+    createTeamMock.mockResolvedValue(dbTeam);
+    updateTeamMock.mockResolvedValue(dbTeam);
+  });
+
+  it('locks the manager FOR SHARE before creating the team', async () => {
+    await createTeam(admin, { name: 'Support', managerId: 'manager-id' });
+
+    const [sql, ...params] = queryRawMock.mock.calls[0];
+    expect(sql.join('?')).toMatch(/deleted_at IS NULL FOR SHARE/);
+    expect(params).toEqual(['manager-id']);
+    expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(createTeamMock.mock.invocationCallOrder[0]);
+  });
+
+  it.each([
+    ['anonymized', []],
+    ['demoted', [{ role: 'employee' }]],
+  ])('answers 400 when the manager is %s', async (_case, rows) => {
+    queryRawMock.mockResolvedValueOnce(rows);
+
+    await expect(createTeam(admin, { name: 'Support', managerId: 'manager-id' })).rejects.toMatchObject({
+      status: 400,
+      details: [{ field: 'managerId', issue: 'invalid' }],
+    });
+    expect(createTeamMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 when the new manager of an updated team is anonymized', async () => {
+    queryRawMock.mockResolvedValueOnce([]);
+
+    await expect(
+      updateTeam(admin, 'team-id', { name: 'Support', description: null, managerId: 'manager-id', breakMinutes: null })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(updateTeamMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 when the new member is anonymized', async () => {
+    queryRawMock.mockResolvedValueOnce([]);
+
+    await expect(addTeamMember(admin, 'team-id', 'employee-id')).rejects.toMatchObject({ status: 404 });
+    expect(upsertMemberMock).not.toHaveBeenCalled();
   });
 });
