@@ -75,7 +75,9 @@
   font-size: 18px;
 }
 /* The accent reaches only 4.43:1 on accent-900, under the glow of the on-duty hero */
-.is-on-duty .clock-button {
+.is-on-duty .clock-button,
+.is-on-duty .break-question .btn-primary,
+.is-on-duty .break-question .btn-ghost {
   color: var(--color-accent-400);
 }
 
