@@ -287,7 +287,7 @@ function ClockScreen({ firstName }: { firstName: string }) {
         loading={toggle.isPending || (onDuty && dayPending)}
         onClick={handleToggle}
       >
-        <ActionIcon size={20} aria-hidden="true" />
+        <ActionIcon size={32} aria-hidden="true" />
         {onDuty ? 'Pointer mon départ' : 'Pointer mon arrivée'}
       </Button>
     );
@@ -302,6 +302,9 @@ function ClockScreen({ firstName }: { firstName: string }) {
         <h2 id={titleId} className="visually-hidden">
           Pointage
         </h2>
+        {/* First in the DOM too, not only on screen: the reading and focus orders follow the visual one (WCAG 1.3.2, 2.4.3) */}
+        <div className="clock-hero-actions">{action}</div>
+
         <div className="clock-hero-info">
           <p className="clock-status">
             <span className="clock-dot" aria-hidden="true" />
@@ -320,20 +323,17 @@ function ClockScreen({ firstName }: { firstName: string }) {
           </p>
         </div>
 
-        <div className="clock-hero-actions">
-          {action}
-          {/* Live regions kept mounted: only their content changes, so it gets announced */}
-          <div className="clock-messages">
-            <Alert tone="info">
-              {forgotten &&
-                `Votre départ du ${formatDay(forgotten.clockIn)} n’a pas été pointé. Pointez votre arrivée pour démarrer une nouvelle session : votre manager pourra corriger l’ancienne.`}
-            </Alert>
-            <Alert tone="error">
-              {error ||
-                (current.isError &&
-                  'Impossible de récupérer votre pointage. Réessayez dans quelques instants.')}
-            </Alert>
-          </div>
+        {/* Live regions kept mounted: only their content changes, so it gets announced */}
+        <div className="clock-messages">
+          <Alert tone="info">
+            {forgotten &&
+              `Votre départ du ${formatDay(forgotten.clockIn)} n’a pas été pointé. Pointez votre arrivée pour démarrer une nouvelle session : votre manager pourra corriger l’ancienne.`}
+          </Alert>
+          <Alert tone="error">
+            {error ||
+              (current.isError &&
+                'Impossible de récupérer votre pointage. Réessayez dans quelques instants.')}
+          </Alert>
         </div>
       </section>
 

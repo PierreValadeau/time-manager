@@ -57,7 +57,7 @@ const PAIRS: [string, string, number, string][] = [
   ['color-text', 'color-accent-900', TEXT, 'clock time, on duty'],
   ['color-neutral-300', 'color-accent-900', TEXT, 'clock status, on duty'],
   ['color-neutral-400', 'color-accent-900', TEXT, 'worked time, on duty'],
-  ['color-accent-400', 'color-accent-900', TEXT, 'clock-out button, on duty'],
+  ['color-accent-400', 'color-accent-900', TEXT, 'clock-out button and break question, on duty'],
   ['color-neutral-600', 'color-accent-900', LARGE, 'clock seconds, on duty'],
   ['color-border-input', 'color-bg', UI, 'field outline, select (bg background)'],
   ['color-border-input', 'color-surface', UI, 'field outline in a card'],
