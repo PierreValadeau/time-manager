@@ -106,13 +106,23 @@ describe('userLimiter', () => {
 
 describe('apiLimiter', () => {
   it('limits requests per IP before authentication, even unauthenticated ones', async () => {
-    for (let i = 0; i < API_LIMIT_PER_MINUTE; i++) {
-      expect((await fetch(`${baseUrl}/private`)).status).toBe(401);
+    // In batches: 1000 requests one by one can exceed the test timeout on a busy machine
+    const batchSize = 50;
+    for (let sent = 0; sent < API_LIMIT_PER_MINUTE; sent += batchSize) {
+      const count = Math.min(batchSize, API_LIMIT_PER_MINUTE - sent);
+      const statuses = await Promise.all(
+        Array.from({ length: count }, async () => {
+          const res = await fetch(`${baseUrl}/private`);
+          await res.text();
+          return res.status;
+        }),
+      );
+      expect(statuses).toEqual(Array(count).fill(401));
     }
     const res = await fetch(`${baseUrl}/private`);
     expect(res.status).toBe(429);
     expect((await res.json()).error.code).toBe('RATE_LIMITED');
-  });
+  }, 20_000);
 });
 
 describe('authLimiter', () => {
