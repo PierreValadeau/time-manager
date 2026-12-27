@@ -97,25 +97,47 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # The production images are not used by the dev stack: building them here keeps them from rotting
+  # Starts the production images together: migrations, admin seed, API login, static files
   docker:
-    name: docker (${{ matrix.image }})
+    name: docker (smoke)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: backend
-            context: backend
-            target: runtime
-          - image: backend-migrate
-            context: backend
-            target: migrate
-          - image: frontend
-            context: frontend
-            target: runtime
     steps:
       - uses: actions/checkout@v4
-      - run: docker build --target ${{ matrix.target }} -t time-manager-${{ matrix.image }}:prod ${{ matrix.context }}
-      - name: Image size
-        run: docker image ls time-manager-${{ matrix.image }}:prod --format 'time-manager-${{ matrix.image }} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
+      - run: docker build --pull --target migrate -t tm-migrate backend
+      - run: docker build --target runtime -t tm-api backend
+      - run: docker build --pull -t tm-web frontend
+      - name: Run the stack
+        env:
+          DATABASE_URL: postgresql://ci:ci@db:5432/smoke
+          ADMIN_EMAIL: ci@example.com
+          ADMIN_PASSWORD: ci-password-123
+        run: |
+          wait_healthy() {
+            timeout 60 sh -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' $1)\" = healthy ]; do sleep 1; done"
+          }
+          docker network create smoke
+          docker run -d --name db --network smoke \
+            -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=smoke \
+            --health-cmd "pg_isready -h 127.0.0.1 -U ci -d smoke" --health-interval 2s --health-retries 15 postgres:17
+          wait_healthy db
+          docker run --rm --network smoke -e DATABASE_URL tm-migrate
+          docker run --rm --network smoke -e DATABASE_URL -e ADMIN_EMAIL -e ADMIN_PASSWORD tm-migrate node dist/prisma/seed.js
+          docker run -d --name api --network smoke --health-interval 2s --env-file backend/.env.example \
+            -e DATABASE_URL -e JWT_SECRET="$(openssl rand -base64 48)" tm-api
+          docker run -d --name web --network smoke --health-interval 2s tm-web
+          wait_healthy api
+          wait_healthy web
+          # The healthcheck only loads the home page: also load a built JavaScript file
+          docker exec web sh -c '
+            js=$(ls /usr/share/nginx/html/assets/*.js | head -n 1)
+            wget -q --spider "http://127.0.0.1:8080/assets/$(basename "$js")"'
+          docker exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api node -e '
+            const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = process.env;
+            fetch("http://127.0.0.1:3000/api/v1/auth/login", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ email, password }),
+            }).then(r => { console.log("login:", r.status); process.exit(r.status === 200 ? 0 : 1); });'
+      - name: Container logs
+        if: ${{ failure() }}
+        run: for c in db api web; do echo "== $c"; docker logs "$c" || true; done

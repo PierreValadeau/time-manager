@@ -35,18 +35,62 @@ jobs:
         with:
           category: /language:javascript-typescript
 
+  # ---------------------------------------------------------------------------
+  # PRODUCTION images (run on the server): blocking, no exception allowed
+  # ---------------------------------------------------------------------------
   trivy:
     name: trivy (${{ matrix.app }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        app: [backend, frontend]
+        include:
+          - app: backend
+            context: backend
+            target: runtime
+          - app: backend-migrate
+            context: backend
+            target: migrate
+          - app: frontend
+            context: frontend
+            target: runtime
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t time-manager-${{ matrix.app }}:ci -f ${{ matrix.app }}/Dockerfile.dev ${{ matrix.app }}
+      # Trivy loads these files on its own, even without the trivyignores option
+      - name: No Trivy exception file
+        run: |
+          found=$(git ls-files '.trivyignore*' 'trivy.yaml')
+          [ -z "$found" ] || { echo "Not allowed: $found"; exit 1; }
+      # --pull: Trivy does not see an outdated Node binary, so never build on a cached base
+      - id: build
+        run: docker build --pull --target ${{ matrix.target }} -t time-manager-${{ matrix.app }}:ci ${{ matrix.context }}
+      - name: No package manager in the image
+        run: |
+          docker run --rm --user 0 --entrypoint sh time-manager-${{ matrix.app }}:ci -c '
+            set -e
+            for c in npm npx corepack yarn yarnpkg pnpm; do
+              if command -v "$c"; then echo "$c found"; exit 1; fi
+            done
+            found=$(find / -xdev -type d \( -path "*/node_modules/npm" -o -path "*/node_modules/corepack" \))
+            [ -z "$found" ] || { echo "$found"; exit 1; }'
+      # Trivy does not report the vulnerabilities of the node binary itself
+      - name: Node.js has the latest security release
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.context == 'backend' }}
+        run: |
+          set -o pipefail
+          current=$(docker run --rm --entrypoint node time-manager-${{ matrix.app }}:ci --version)
+          releases=$(curl -fsSL --retry 5 --retry-all-errors --max-time 30 https://nodejs.org/dist/index.json)
+          latest=$(jq -r --arg major "${current%%.*}." \
+            '.[] | select(.security == true and (.version | startswith($major))) | .version' <<< "$releases" | sort -V | tail -n 1)
+          # An empty or unexpected answer must fail, not pass
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No security release found for node $current"; exit 1; }
+          newest=$(printf '%s\n' "$latest" "$current" | sort -V | tail -n 1)
+          echo "image: $current, latest security release: $latest"
+          [ "$newest" = "$current" ] || { echo "Outdated Node.js: rebuild on $latest or later"; exit 1; }
       # Third-party action pinned by commit SHA (v0.36.0)
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        # Also runs when a check above failed, so one run shows every problem
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           scan-type: image
           image-ref: time-manager-${{ matrix.app }}:ci
@@ -54,9 +98,49 @@ jobs:
           # Vulnerabilities without an upstream fix cannot be acted on
           ignore-unfixed: true
           exit-code: "1"
-          # Path-scoped exceptions with an expiry date
-          trivyignores: .trivyignore.yaml
+      - name: Image size
+        if: ${{ !cancelled() }}
+        run: docker image ls time-manager-${{ matrix.app }}:ci --format 'time-manager-${{ matrix.app }} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
 
+  # ---------------------------------------------------------------------------
+  # DEV images (developer machines only): the build must pass, the scan only informs
+  # ---------------------------------------------------------------------------
+  trivy-dev:
+    name: trivy dev, informative (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --pull -t time-manager-${{ matrix.app }}-dev:ci -f ${{ matrix.app }}/Dockerfile.dev ${{ matrix.app }}
+      # Third-party action pinned by commit SHA (v0.36.0)
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: time-manager-${{ matrix.app }}-dev:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          # Never blocks: dev needs npm, whose bundled dependencies we cannot fix ourselves
+          exit-code: "0"
+          output: trivy-dev.txt
+        env:
+          # Only the vulnerable packages, not the full list of clean ones
+          TRIVY_TABLE_MODE: detailed
+      - name: Write summary
+        run: |
+          {
+            echo "### DEV image, informative only: ${{ matrix.app }}"
+            echo '```'
+            # The file is empty when nothing is found
+            if [ -s trivy-dev.txt ]; then cat trivy-dev.txt; else echo "No fixable HIGH or CRITICAL vulnerability"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # Secrets in the git history
+  # ---------------------------------------------------------------------------
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest

@@ -30,27 +30,45 @@ After pulling changes to dependencies or to the Prisma schema, run `docker compo
 `backend/Dockerfile` and `frontend/Dockerfile` build the images meant for the server; `Dockerfile.dev` stays for the dev stack above. Both are multi-stage: the build tools never reach the final image, and both run as a non-root user.
 
 ```bash
-docker build -t time-manager-backend backend                             # API, production dependencies only
-docker build --target migrate -t time-manager-migrate backend           # one-off job: migrations, admin seed
-docker build -t time-manager-frontend frontend                           # Vite build served by Nginx on port 8080
+docker build --pull --no-cache -t time-manager-backend backend                    # API, production dependencies only
+docker build --pull --no-cache --target migrate -t time-manager-migrate backend  # one-off job: migrations, admin seed
+docker build --pull --no-cache -t time-manager-frontend frontend                 # Vite build served by Nginx on port 8080
 ```
 
-On each deployment, run the `migrate` image once before starting the API (`DATABASE_URL` required). It applies the migrations by default; `prisma db seed` creates the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
+`--pull --no-cache` matters: otherwise Docker reuses cached layers, so old Node.js and system packages.
+
+On each deployment, run the `migrate` image once before starting the API (`DATABASE_URL` required). It applies the migrations by default; `node dist/prisma/seed.js` creates the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
 
 ```bash
 docker run --rm -e DATABASE_URL=... time-manager-migrate
-docker run --rm -e DATABASE_URL=... -e ADMIN_EMAIL=... -e ADMIN_PASSWORD=... time-manager-migrate prisma db seed
+docker run --rm -e DATABASE_URL=... -e ADMIN_EMAIL=... -e ADMIN_PASSWORD=... time-manager-migrate node dist/prisma/seed.js
 ```
 
 The API image takes the variables of `backend/.env.example` and listens on `PORT` (3000 by default). The frontend calls `/api/v1` on its own origin, so in production a reverse proxy has to route `/api` to the API.
 
 | Image    | Dev (`Dockerfile.dev`) | Production |
 | -------- | ---------------------- | ---------- |
-| backend  | 1.21 GB                | 551 MB     |
-| frontend | 935 MB                 | 83 MB      |
-| migrate  | -                      | 1.17 GB    |
+| backend  | 1.21 GB                | 457 MB     |
+| frontend | 935 MB                 | 28.5 MB    |
+| migrate  | -                      | 691 MB     |
 
-Uncompressed size on disk (`docker image ls`), measured on 2026-12-26. The CI `docker` job writes the current sizes to its summary on every run. The `migrate` image only runs for a few seconds per deployment.
+Uncompressed size on disk (`docker image ls`), measured on 2026-12-27. The CI `trivy` job writes the current sizes to its summary on every run. The `migrate` image only runs for a few seconds per deployment.
+
+### Why there is no npm in these images
+
+npm, npx, corepack and yarn are only needed to build. The npm CLI bundles its own dependencies (`tar`, `undici`...), whose vulnerabilities we cannot fix ourselves and would have to ignore. The backend images therefore start from Debian and copy only the `node` binary; the frontend image has no Node.js at all. The API starts with `node dist/index.js`, and the migrations call the Prisma CLI directly.
+
+On every pull request and every Monday, the CI `trivy` job builds the three images and fails, with no exception file, if:
+
+- a package manager (npm, npx, corepack, yarn, pnpm) is present;
+- the `node` binary of a backend image is older than the latest security release of its major version, according to nodejs.org. Trivy does not report the vulnerabilities of that binary;
+- Trivy finds a HIGH or CRITICAL vulnerability that has a fix. Those without an upstream fix are not reported.
+
+The dev images do contain npm. The `trivy dev` job builds and scans them too, but only to inform: it writes the vulnerabilities to its summary and never blocks on them.
+
+The CI only checks fresh builds, it does not update the server: when a security fix comes out, rebuild the images with the commands above and redeploy.
+
+The CI `docker` job starts the three images together: migrations, admin seed, login, static files.
 
 ## Tests
 
