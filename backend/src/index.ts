@@ -20,4 +20,9 @@ frontendUrl();
 mailConfig();
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`API sur le port ${port}`));
+const server = app.listen(port, () => console.log(`API sur le port ${port}`));
+
+// PID 1 of the container has no default SIGTERM handler: without this, docker stop waits 10 s then kills
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));
+});
