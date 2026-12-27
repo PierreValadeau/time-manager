@@ -1,3 +1,7 @@
 node_modules
 dist
+a11y-report
+test-results
+playwright-report
 .env
+.env.*
