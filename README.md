@@ -25,6 +25,33 @@ To run the API outside Docker, or in production, set the `SMTP_*` and `MAIL_FROM
 
 After pulling changes to dependencies or to the Prisma schema, run `docker compose up --build -V`.
 
+## Production images
+
+`backend/Dockerfile` and `frontend/Dockerfile` build the images meant for the server; `Dockerfile.dev` stays for the dev stack above. Both are multi-stage: the build tools never reach the final image, and both run as a non-root user.
+
+```bash
+docker build -t time-manager-backend backend                             # API, production dependencies only
+docker build --target migrate -t time-manager-migrate backend           # one-off job: migrations, admin seed
+docker build -t time-manager-frontend frontend                           # Vite build served by Nginx on port 8080
+```
+
+On each deployment, run the `migrate` image once before starting the API (`DATABASE_URL` required). It applies the migrations by default; `prisma db seed` creates the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
+
+```bash
+docker run --rm -e DATABASE_URL=... time-manager-migrate
+docker run --rm -e DATABASE_URL=... -e ADMIN_EMAIL=... -e ADMIN_PASSWORD=... time-manager-migrate prisma db seed
+```
+
+The API image takes the variables of `backend/.env.example` and listens on `PORT` (3000 by default). The frontend calls `/api/v1` on its own origin, so in production a reverse proxy has to route `/api` to the API.
+
+| Image    | Dev (`Dockerfile.dev`) | Production |
+| -------- | ---------------------- | ---------- |
+| backend  | 1.21 GB                | 551 MB     |
+| frontend | 935 MB                 | 83 MB      |
+| migrate  | -                      | 1.17 GB    |
+
+Uncompressed size on disk (`docker image ls`), measured on 2026-12-26. The CI `docker` job writes the current sizes to its summary on every run. The `migrate` image only runs for a few seconds per deployment.
+
 ## Tests
 
 ```bash

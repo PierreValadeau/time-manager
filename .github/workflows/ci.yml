@@ -96,3 +96,26 @@ jobs:
       # axe and contrast tests back the AA level
       - run: npm test
       - run: npm run build
+
+  # The production images are not used by the dev stack: building them here keeps them from rotting
+  docker:
+    name: docker (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            context: backend
+            target: runtime
+          - image: backend-migrate
+            context: backend
+            target: migrate
+          - image: frontend
+            context: frontend
+            target: runtime
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target ${{ matrix.target }} -t time-manager-${{ matrix.image }}:prod ${{ matrix.context }}
+      - name: Image size
+        run: docker image ls time-manager-${{ matrix.image }}:prod --format 'time-manager-${{ matrix.image }} {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
