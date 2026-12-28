@@ -135,11 +135,12 @@ test('keeps the focus after a team is deleted', async ({ page }) => {
   await page.goto('/equipes/team-1');
   await tabTo(page, 'button', 'Supprimer');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('group', { name: /Supprimer définitivement/ })).toBeFocused();
+  await expect(page.getByRole('dialog', { name: /Supprimer définitivement/ })).toBeVisible();
   await expectNoViolation(page);
   await tabTo(page, 'button', 'Confirmer la suppression');
   await page.keyboard.press('Enter');
   await expect(title(page, 'Équipes')).toBeFocused();
+  await expect(page.getByRole('status').filter({ hasText: 'Équipe Support N1 supprimée' })).toBeVisible();
 });
 
 test('announces the result of a team search', async ({ page }) => {

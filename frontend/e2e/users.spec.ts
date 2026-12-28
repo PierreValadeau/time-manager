@@ -71,7 +71,7 @@ test('searches, then deletes an account with the keyboard only', async ({ page }
   await page.keyboard.press('Enter');
   await tabTo(page, 'button', 'Supprimer');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('group', { name: /Supprimer définitivement/ })).toBeFocused();
+  await expect(page.getByRole('dialog', { name: /Supprimer définitivement/ })).toBeVisible();
   await expectNoViolation(page);
   await tabTo(page, 'button', 'Confirmer la suppression');
   await page.keyboard.press('Enter');

@@ -45,16 +45,6 @@
   white-space: pre-line;
 }
 
-.team-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 18px;
-  border-left: 3px solid var(--color-accent);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-}
-
 .team-candidates {
   margin: 0;
   padding: 0;

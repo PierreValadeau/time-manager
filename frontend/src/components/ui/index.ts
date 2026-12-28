@@ -2,6 +2,7 @@
 export { default as Alert, type AlertProps, type AlertTone } from './Alert';
 export { default as BarChart, type Bar, type BarChartProps } from './BarChart';
 export { default as Button, type ButtonProps } from './Button';
+export { default as ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { default as Field, RequiredFieldsNote, type FieldControlProps, type FieldProps } from './Field';
 export { default as Pagination, type PaginationProps } from './Pagination';
 export { default as ProgressMeter, type ProgressMeterProps } from './ProgressMeter';

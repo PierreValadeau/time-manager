@@ -6,7 +6,7 @@ Audit du 21 décembre 2026, sur `develop` après l'ajout de la page Mon compte (
 
 - **Aucune erreur axe** de niveau A ou AA, avant comme après les corrections.
 - axe ne voit pas tout : le parcours au clavier a révélé **3 problèmes majeurs**, tous corrigés.
-- **7 constats mineurs** : 5 corrigés, 2 restants.
+- **11 constats mineurs** : 9 corrigés, 2 restants. Deux des corrigés ont été trouvés avec la modale de confirmation (KAN-66).
 - **Test avec le lecteur d'écran NVDA** sur la connexion et le pointage : validé, voir le [scénario](nvda-test-plan.md).
 
 ## Méthode
@@ -45,6 +45,8 @@ Pour ces quatre étapes, l'API était simulée et le navigateur était Chromium.
 | Messages de confirmation affichés 2,6 s seulement | **À décider** : composant partagé `ToastProvider` | Confort de lecture |
 | NVDA lit « Camille DémoEmployé » dans le lien du compte (nom et rôle collés) | Corrigé et revérifié avec NVDA | 1.3.1 |
 | NVDA lit « DépartEn cours » dans les pointages du jour (libellé et valeur collés) | Corrigé et revérifié avec NVDA | 1.3.1 |
+| Bouton principal survolé dans une carte : contraste de 3,96:1 au lieu de 4,5:1 (trouvé avec KAN-66) | Corrigé | 1.4.3 |
+| Pages plus hautes que l'écran avec un tableau (équipe, Mes heures, Mon équipe, Congés) : tout le document défilait en plus du contenu (trouvé avec KAN-66) | Corrigé | Confort de lecture |
 | Page Bas sans effet au premier chargement, tant que le focus n'est pas dans la page | **Restant** : lié à la structure du layout | Confort au clavier |
 
 ## Vérification sur l'application réelle
@@ -71,10 +73,12 @@ Le test avec un lecteur d'écran a été fait séparément, à la main, avec NVD
 |---|---|
 | KAN-40, pages utilisateurs | Mergé après l'audit : les 3 pages sont dans l'audit axe et ont leurs tests au clavier. Pas encore passées à NVDA |
 | KAN-68, congés | Mergé après l'audit : la page est dans l'audit axe, ses textes de chargement sont annoncés. Pas encore passée à NVDA |
-| KAN-66, modale accessible | Pas encore développée. Les confirmations actuelles, affichées dans la page, gèrent déjà le focus |
+| KAN-66, modale accessible | Développée : les 3 suppressions (son compte, un utilisateur, une équipe) l'utilisent. Focus, Échap et 320 px testés dans `frontend/e2e/dialog.spec.ts`, sous Chromium |
 
 Pour une nouvelle page affichée dans `Layout` ou `AuthLayout`, le focus sur le titre est automatique. Il reste à l'ajouter à la liste `PAGES` de `frontend/e2e/a11y.spec.ts`.
 
 ## Éviter les régressions
 
 `frontend/e2e/keyboard.spec.ts` rejoue 6 parcours au clavier en version ordinateur et mobile, dont connexion, pointage et déconnexion sans souris. La CI le lance sur chaque PR avec l'audit axe. Sur l'ancien code, les 6 parcours échouaient.
+
+`frontend/e2e/dialog.spec.ts` teste la modale de confirmation dans les deux mêmes versions : focus à l'ouverture et à la fermeture, page inaccessible derrière, Échap, requête en cours, erreur et affichage à 320 px.

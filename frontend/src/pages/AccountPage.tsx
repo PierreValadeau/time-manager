@@ -5,11 +5,10 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import { Link } from 'react-router';
 import { useAuth, useCurrentUser } from '../auth/auth-context';
-import { Alert, Button, RequiredFieldsNote, TextField, useToast } from '../components/ui';
+import { Alert, Button, ConfirmDialog, RequiredFieldsNote, TextField, useToast } from '../components/ui';
 import {
   MAX_NAME_LENGTH,
   parsePhoneNumber,
@@ -307,15 +306,7 @@ function deletionError(error: unknown): string {
   return 'La suppression a échoué. Réessayez dans quelques instants.';
 }
 
-// Inline until the accessible modal exists (KAN-66)
-function DeleteConfirmation({
-  ref,
-  onCancel,
-}: {
-  ref: RefObject<HTMLDivElement | null>;
-  onCancel: () => void;
-}) {
-  const titleId = useId();
+function DeleteConfirmation({ onClose }: { onClose: () => void }) {
   const user = useCurrentUser();
   const { endSession } = useAuth();
   const showToast = useToast();
@@ -324,31 +315,23 @@ function DeleteConfirmation({
     endSession();
   });
 
-  useEffect(() => ref.current?.focus(), [ref]);
-
   return (
-    <div ref={ref} role="group" aria-labelledby={titleId} tabIndex={-1} className="account-confirm">
-      <p id={titleId}>Supprimer définitivement votre compte ? Cette action est irréversible.</p>
-      <Alert tone="error">
-        {remove.isError && deletionError(remove.error)}
-      </Alert>
-      <div className="account-actions">
-        <Button loading={remove.isPending} onClick={() => remove.mutate()}>
-          Confirmer la suppression
-        </Button>
-        <Button variant="secondary" loading={remove.isPending} onClick={onCancel}>
-          Annuler
-        </Button>
-      </div>
-    </div>
+    <ConfirmDialog
+      title="Supprimer définitivement votre compte ?"
+      confirmLabel="Confirmer la suppression"
+      loading={remove.isPending}
+      error={remove.isError && deletionError(remove.error)}
+      onConfirm={() => remove.mutate()}
+      onClose={onClose}
+    >
+      Cette action est irréversible.
+    </ConfirmDialog>
   );
 }
 
 function DeleteAccount() {
   const titleId = useId();
   const [confirming, setConfirming] = useState(false);
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="card" aria-labelledby={titleId}>
@@ -358,24 +341,11 @@ function DeleteAccount() {
         heures pointées sont conservées de façon anonyme.
       </p>
       <div className="account-actions">
-        <Button
-          ref={deleteRef}
-          variant="secondary"
-          aria-expanded={confirming}
-          onClick={() => (confirming ? confirmRef.current?.focus() : setConfirming(true))}
-        >
+        <Button variant="secondary" onClick={() => setConfirming(true)}>
           Supprimer mon compte
         </Button>
       </div>
-      {confirming && (
-        <DeleteConfirmation
-          ref={confirmRef}
-          onCancel={() => {
-            setConfirming(false);
-            deleteRef.current?.focus();
-          }}
-        />
-      )}
+      {confirming && <DeleteConfirmation onClose={() => setConfirming(false)} />}
     </section>
   );
 }

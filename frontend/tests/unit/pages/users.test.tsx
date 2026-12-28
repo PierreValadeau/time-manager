@@ -388,12 +388,11 @@ describe('User deletion', () => {
   it('asks for a confirmation, which can be cancelled', async () => {
     renderApp('/utilisateurs/bruno/modifier');
     await click('button', 'Supprimer');
-    expect(screen.getByRole('group', { name: /Supprimer définitivement le compte de Bruno Durand/ })).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'Supprimer définitivement le compte de Bruno Durand ?' })).toBeInTheDocument();
     await expectNoA11yViolations(screen.getByRole('main'));
 
     await click('button', 'Annuler');
-    expect(screen.queryByRole('group')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(calls('DELETE', '/users')).toEqual([]);
   });
 

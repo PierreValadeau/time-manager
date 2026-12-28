@@ -58,6 +58,38 @@ describe('Toast', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
+  it('waits for an open modal to close: the page behind it is inert', () => {
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    const { result } = renderHook(() => useToast(), { wrapper: ToastProvider });
+    act(() => result.current('Équipe supprimée'));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+    dialog.remove();
+    act(() => void dialog.dispatchEvent(new Event('close')));
+    expect(screen.getByRole('status')).toHaveTextContent('Équipe supprimée');
+  });
+
+  it('shows only the last message requested behind a modal, once, for its full duration', async () => {
+    vi.useFakeTimers();
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    const { result } = renderHook(() => useToast(), { wrapper: ToastProvider });
+    act(() => result.current('Premier message'));
+    act(() => result.current('Second message'));
+    act(() => vi.advanceTimersByTime(TOAST_DURATION_MS));
+    await act(async () => dialog.close());
+    expect(screen.getByRole('status')).toHaveTextContent(/^Second message$/);
+    act(() => vi.advanceTimersByTime(TOAST_DURATION_MS - 1));
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement();
+    act(() => vi.advanceTimersByTime(1));
+
+    dialog.showModal();
+    await act(async () => dialog.close());
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    dialog.remove();
+  });
+
   it('throws when used outside the provider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => renderHook(() => useToast())).toThrow('ToastProvider');
