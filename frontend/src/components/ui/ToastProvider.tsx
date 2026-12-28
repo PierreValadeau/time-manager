@@ -12,10 +12,16 @@ function ToastProvider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
-    clearTimeout(timer.current);
-    setToast({ message, tone });
-    const duration = tone === 'error' ? ERROR_TOAST_DURATION_MS : TOAST_DURATION_MS;
-    timer.current = setTimeout(() => setToast(null), duration);
+    const show = () => {
+      clearTimeout(timer.current);
+      setToast({ message, tone });
+      const duration = tone === 'error' ? ERROR_TOAST_DURATION_MS : TOAST_DURATION_MS;
+      timer.current = setTimeout(() => setToast(null), duration);
+    };
+    // The page is inert behind a modal: a message added there would not be announced
+    const dialog = document.querySelector('dialog[open]');
+    if (dialog) dialog.addEventListener('close', show, { once: true });
+    else show();
   }, []);
 
   useEffect(() => () => clearTimeout(timer.current), []);
