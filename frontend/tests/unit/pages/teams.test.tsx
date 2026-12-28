@@ -316,11 +316,12 @@ describe('Team deletion', () => {
   it('asks for a confirmation and deletes nothing when cancelled', async () => {
     renderApp('/equipes/team-a');
     await click('button', 'Supprimer');
-    expect(screen.getByRole('group', { name: /Supprimer définitivement l’équipe « Logistique »/ })).toHaveFocus();
+    const dialog = screen.getByRole('dialog', { name: 'Supprimer définitivement l’équipe « Logistique » ?' });
+    expect(dialog).toHaveAccessibleDescription('Les comptes et les heures de ses membres sont conservés.');
+    await expectNoA11yViolations(screen.getByRole('main'));
 
-    const group = within(screen.getByRole('group', { name: /Supprimer/ }));
-    await userEvent.click(group.getByRole('button', { name: 'Annuler' }));
-    expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus();
+    await click('button', 'Annuler');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(calls('DELETE', '/')).toEqual([]);
   });
 
@@ -343,21 +344,11 @@ describe('Team deletion', () => {
     renderApp('/equipes/team-a');
     await click('button', 'Supprimer');
     await click('button', 'Confirmer la suppression');
-    const group = () => screen.queryByRole('group', { name: /Supprimer définitivement/ });
     await click('button', 'Annuler');
-    expect(group()).toBeInTheDocument();
-    await click('button', 'Supprimer');
-    expect(group()).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     respond(noContent());
     expect(await screen.findByText('Équipe Logistique supprimée')).toBeInTheDocument();
-  });
-
-  it('brings the focus back to the open confirmation', async () => {
-    renderApp('/equipes/team-a');
-    await click('button', 'Supprimer');
-    await click('button', 'Supprimer');
-    expect(screen.getByRole('group', { name: /Supprimer définitivement/ })).toHaveFocus();
   });
 
   it('does not pull back a user who left before the answer, and refreshes their list', async () => {

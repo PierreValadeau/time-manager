@@ -310,17 +310,16 @@ describe('password', () => {
 
 describe('deletion', () => {
   const deleteButton = () => screen.getByRole('button', { name: 'Supprimer mon compte' });
-  const confirmation = () => screen.getByRole('group', { name: /irréversible/ });
+  const confirmation = () => screen.getByRole('dialog', { name: 'Supprimer définitivement votre compte ?' });
 
   it('asks for a confirmation, and cancelling deletes nothing', async () => {
     const { page, user } = await renderAccount();
     await user.click(deleteButton());
-    expect(confirmation()).toHaveFocus();
+    expect(confirmation()).toHaveAccessibleDescription('Cette action est irréversible.');
     await expectNoA11yViolations(page);
 
     await user.click(within(confirmation()).getByRole('button', { name: 'Annuler' }));
-    expect(screen.queryByRole('group')).not.toBeInTheDocument();
-    expect(deleteButton()).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(calls('DELETE', '/users/u1')).toEqual([]);
   });
 
@@ -334,11 +333,24 @@ describe('deletion', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Connexion' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/connexion');
     expect(router.state.location.state).toBeNull();
-    expect(screen.getByText('Votre compte a été supprimé')).toBeInTheDocument();
+    expect(await screen.findByText('Votre compte a été supprimé')).toBeInTheDocument();
     expect(calls('DELETE', '/users/u1')).toHaveLength(1);
     expect(calls('POST', '/auth/logout')).toEqual([]);
     // Nothing of the deleted user stays in the cache
     expect(queryClient.getQueryData(['clocks', 'current'])).toBeUndefined();
+  });
+
+  it('cannot be cancelled once the request is sent', async () => {
+    let respond!: (res: Response) => void;
+    answers['DELETE /users/u1'] = () => new Promise(resolve => (respond = resolve));
+    const { user } = await renderAccount();
+    await user.click(deleteButton());
+    await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(confirmation()).toBeInTheDocument();
+
+    respond(noContent());
+    expect(await screen.findByText('Votre compte a été supprimé')).toBeInTheDocument();
   });
 
   it('tells a manager to hand over their team first', async () => {
@@ -357,13 +369,6 @@ describe('deletion', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
     expect(await screen.findByText(/Un autre compte est maintenant connecté/)).toBeInTheDocument();
     expect(calls('DELETE', '/users/me')).toEqual([]);
-  });
-
-  it('brings the focus back to the open confirmation', async () => {
-    const { user } = await renderAccount();
-    await user.click(deleteButton());
-    await user.click(deleteButton());
-    expect(confirmation()).toHaveFocus();
   });
 
   it('treats an account already deleted as deleted', async () => {

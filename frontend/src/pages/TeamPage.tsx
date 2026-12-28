@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ROLE_LABELS, useCurrentUser } from '../auth/auth-context';
 import SearchForm from '../components/SearchForm';
 import TeamLoader from '../components/TeamLoader';
-import { Alert, Button, Table, useToast, type TableColumn } from '../components/ui';
+import { Alert, Button, ConfirmDialog, Table, useToast, type TableColumn } from '../components/ui';
 import { fullName, type Person } from '../lib/team';
 import { formatDuration } from '../lib/time';
 import {
@@ -16,43 +16,24 @@ import {
 } from '../lib/team-management';
 import './teams.css';
 
-function DeleteConfirmation({
-  team,
-  ref,
-  onCancel,
-}: {
-  team: Team;
-  ref: RefObject<HTMLDivElement | null>;
-  onCancel: () => void;
-}) {
-  const titleId = useId();
+function DeleteConfirmation({ team, onClose }: { team: Team; onClose: () => void }) {
   const navigate = useNavigate();
   const showToast = useToast();
   const remove = useDeleteTeam(team.id, () => showToast(`Équipe ${team.name} supprimée`));
   // Not called once the user has left the page
   const backToList = () => navigate('/equipes', { replace: true });
 
-  useEffect(() => ref.current?.focus(), [ref]);
-
   return (
-    <div ref={ref} role="group" aria-labelledby={titleId} tabIndex={-1} className="team-confirm">
-      <p id={titleId} className="team-text">
-        Supprimer définitivement l’équipe « {team.name} » ? Les comptes et les heures de ses membres
-        sont conservés.
-      </p>
-      <Alert tone="error">
-        {remove.isError && errorMessage(remove.error, 'La suppression a échoué. Réessayez.')}
-      </Alert>
-      <div className="team-actions">
-        <Button loading={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: backToList })}>
-          Confirmer la suppression
-        </Button>
-        {/* Cancelling would not stop a deletion already sent */}
-        <Button variant="secondary" loading={remove.isPending} onClick={onCancel}>
-          Annuler
-        </Button>
-      </div>
-    </div>
+    <ConfirmDialog
+      title={`Supprimer définitivement l’équipe « ${team.name} » ?`}
+      confirmLabel="Confirmer la suppression"
+      loading={remove.isPending}
+      error={remove.isError && errorMessage(remove.error, 'La suppression a échoué. Réessayez.')}
+      onConfirm={() => remove.mutate(undefined, { onSuccess: backToList })}
+      onClose={onClose}
+    >
+      Les comptes et les heures de ses membres sont conservés.
+    </ConfirmDialog>
   );
 }
 
@@ -60,8 +41,6 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
   const titleId = useId();
   const user = useCurrentUser();
   const [confirming, setConfirming] = useState(false);
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="card" aria-labelledby={titleId}>
@@ -82,26 +61,12 @@ function TeamInfo({ team, canManage }: { team: Team; canManage: boolean }) {
           <Link to={`/equipes/${team.id}/modifier`} className="btn btn-primary">
             Modifier
           </Link>
-          <Button
-            ref={deleteRef}
-            variant="secondary"
-            aria-expanded={confirming}
-            onClick={() => (confirming ? confirmRef.current?.focus() : setConfirming(true))}
-          >
+          <Button variant="secondary" onClick={() => setConfirming(true)}>
             Supprimer
           </Button>
         </div>
       )}
-      {canManage && confirming && (
-        <DeleteConfirmation
-          team={team}
-          ref={confirmRef}
-          onCancel={() => {
-            setConfirming(false);
-            deleteRef.current?.focus();
-          }}
-        />
-      )}
+      {canManage && confirming && <DeleteConfirmation team={team} onClose={() => setConfirming(false)} />}
     </section>
   );
 }

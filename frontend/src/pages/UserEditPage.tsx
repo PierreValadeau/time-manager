@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useId, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { useCurrentUser } from '../auth/auth-context';
 import UserForm from '../components/UserForm';
-import { Alert, Button, useToast } from '../components/ui';
+import { Alert, Button, ConfirmDialog, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { ACCOUNT_PATH } from '../lib/navigation';
 import { fullName } from '../lib/team';
@@ -28,49 +28,30 @@ function deletionError(error: unknown) {
   return errorMessage(error, 'La suppression a échoué. Réessayez.');
 }
 
-// Inline until the accessible modal exists (KAN-66), as on the team and account pages
-function DeleteConfirmation({
-  user,
-  ref,
-  onCancel,
-}: {
-  user: ManagedUser;
-  ref: RefObject<HTMLDivElement | null>;
-  onCancel: () => void;
-}) {
-  const titleId = useId();
+function DeleteConfirmation({ user, onClose }: { user: ManagedUser; onClose: () => void }) {
   const navigate = useNavigate();
   const showToast = useToast();
   const remove = useDeleteUser(user.id, () => showToast(`Compte de ${fullName(user)} supprimé`));
   // Not called once the user has left the page
   const backToList = () => navigate('/utilisateurs', { replace: true });
 
-  useEffect(() => ref.current?.focus(), [ref]);
-
   return (
-    <div ref={ref} role="group" aria-labelledby={titleId} tabIndex={-1} className="team-confirm">
-      <p id={titleId} className="team-text">
-        Supprimer définitivement le compte de {fullName(user)} ? Cette action est irréversible.
-      </p>
-      <Alert tone="error">{remove.isError && deletionError(remove.error)}</Alert>
-      <div className="team-actions">
-        <Button loading={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: backToList })}>
-          Confirmer la suppression
-        </Button>
-        {/* Cancelling would not stop a deletion already sent */}
-        <Button variant="secondary" aria-disabled={remove.isPending} onClick={onCancel}>
-          Annuler
-        </Button>
-      </div>
-    </div>
+    <ConfirmDialog
+      title={`Supprimer définitivement le compte de ${fullName(user)} ?`}
+      confirmLabel="Confirmer la suppression"
+      loading={remove.isPending}
+      error={remove.isError && deletionError(remove.error)}
+      onConfirm={() => remove.mutate(undefined, { onSuccess: backToList })}
+      onClose={onClose}
+    >
+      Cette action est irréversible.
+    </ConfirmDialog>
   );
 }
 
 function DeleteUser({ user }: { user: ManagedUser }) {
   const titleId = useId();
   const [confirming, setConfirming] = useState(false);
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="card team-form" aria-labelledby={titleId}>
@@ -80,25 +61,11 @@ function DeleteUser({ user }: { user: ManagedUser }) {
         heures pointées sont conservées de façon anonyme.
       </p>
       <div className="team-actions">
-        <Button
-          ref={deleteRef}
-          variant="secondary"
-          aria-expanded={confirming}
-          onClick={() => (confirming ? confirmRef.current?.focus() : setConfirming(true))}
-        >
+        <Button variant="secondary" onClick={() => setConfirming(true)}>
           Supprimer
         </Button>
       </div>
-      {confirming && (
-        <DeleteConfirmation
-          user={user}
-          ref={confirmRef}
-          onCancel={() => {
-            setConfirming(false);
-            deleteRef.current?.focus();
-          }}
-        />
-      )}
+      {confirming && <DeleteConfirmation user={user} onClose={() => setConfirming(false)} />}
     </section>
   );
 }
