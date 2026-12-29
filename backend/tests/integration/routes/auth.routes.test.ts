@@ -537,7 +537,7 @@ describe('POST /api/v1/auth/password/forgot', () => {
 
       expect(res.status).toBe(202);
       await vi.waitFor(() => {
-        expect(error).toHaveBeenCalledWith('[auth] Forgot password failed', expect.any(Error));
+        expect(error).toHaveBeenCalledWith('[auth] Forgot password failed', expect.stringContaining('db down'));
       });
     });
 

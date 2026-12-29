@@ -10,8 +10,9 @@ import {
     clearMicrosoftLoginCookieOptions, clearRefreshCookieOptions, microsoftLoginCookieOptions, refreshCookieOptions,
 } from "../lib/cookie";
 import { frontendUrl } from '../lib/config';
+import { safeError } from '../lib/logger';
 import {
-    MicrosoftAuthError, authorizeUrl, exchangeCode, microsoftConfig, newLoginAttempt, type MicrosoftLoginAttempt,
+    authorizeUrl, exchangeCode, microsoftConfig, newLoginAttempt, type MicrosoftLoginAttempt,
 } from '../lib/microsoft';
 
 //POST /auth/login
@@ -65,7 +66,7 @@ export const changePasswordHandler: RequestHandler = async (req, res) => {
 export const forgotPasswordHandler: RequestHandler = (req, res) => {
     // Reply before any work: the response time must not reveal whether the account exists
     res.status(202).end();
-    forgotPassword(req.body).catch(err => console.error('[auth] Forgot password failed', err));
+    forgotPassword(req.body).catch(err => console.error('[auth] Forgot password failed', safeError(err)));
 }
 
 // POST /auth/password/reset
@@ -112,7 +113,7 @@ export const microsoftStartHandler: RequestHandler = (_req, res) => {
     try {
         url = authorizeUrl(microsoftConfig(), attempt);
     } catch (err) {
-        console.error('[auth/microsoft]', (err as Error).message);
+        console.error('[auth/microsoft]', safeError(err));
         res.redirect(302, loginPageUrl(MICROSOFT_LOGIN_ERRORS.failed));
         return;
     }
@@ -151,7 +152,7 @@ export const microsoftCallbackHandler: RequestHandler = async (req, res) => {
             return;
         }
         // Server log only: the browser just gets the generic code, never the cause
-        console.error('[auth/microsoft/callback]', err instanceof MicrosoftAuthError ? err.message : err);
+        console.error('[auth/microsoft/callback]', safeError(err));
         res.redirect(302, loginPageUrl(MICROSOFT_LOGIN_ERRORS.failed));
         return;
     }

@@ -31,7 +31,7 @@ const htmlBody = ({ intro, action, link, outro }: Mail) => `<!DOCTYPE html>
 
 // The callers log what this throws. An SMTP error can quote the server's answer, which may repeat
 // the recipient or the link (and its token): only the codes are kept
-function safeError(err: unknown): Error {
+function mailError(err: unknown): Error {
   const { code, responseCode } = (err ?? {}) as { code?: unknown; responseCode?: unknown };
   const details = [code, responseCode].filter(value => value !== undefined).join(' ');
   return new Error(`Mail not sent (${details || 'unknown error'})`);
@@ -50,7 +50,7 @@ async function send(to: string, mail: Mail): Promise<void> {
       html: htmlBody(mail),
     });
   } catch (err) {
-    throw safeError(err);
+    throw mailError(err);
   }
 }
 
