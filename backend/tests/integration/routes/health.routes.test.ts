@@ -34,4 +34,10 @@ describe('GET /api/v1/health', () => {
     const res = await fetch(`${baseUrl}/api/v1/health`);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   });
+
+  // The front and the API share the same origin: no other site may read the answers
+  it('sends no CORS header', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/health`, { headers: { origin: 'https://other.example' } });
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
 });

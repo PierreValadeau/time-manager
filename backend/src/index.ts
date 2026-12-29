@@ -8,6 +8,8 @@ import {
   punctualityDeadlineMinutes,
   weeklyReferenceMinutes,
 } from './lib/config';
+import { getSecret } from './lib/jwt';
+import { microsoftConfig } from './lib/microsoft';
 
 // Fail fast: an invalid setting stops the start instead of failing every request that reads it
 anomalyThresholdHours();
@@ -18,6 +20,13 @@ weeklyReferenceMinutes();
 frontendUrl();
 // Without it, new accounts would silently never receive their setup link
 mailConfig();
+getSecret();
+// Optional sign-in: a wrong setting must not stop the API
+try {
+  microsoftConfig();
+} catch (err) {
+  console.warn('[auth/microsoft] Sign-in unavailable:', (err as Error).message);
+}
 
 const port = Number(process.env.PORT) || 3000;
 const server = app.listen(port, () => console.log(`API sur le port ${port}`));

@@ -201,6 +201,10 @@ async function mockApi(page: Page, session: Session) {
 
 for (const { name, path, session, ready } of PAGES) {
   test(`${name} (${path}) has no WCAG AA violation`, async ({ page }, testInfo) => {
+    const blocked: string[] = [];
+    page.on('console', message => {
+      if (message.text().includes('Content Security Policy')) blocked.push(message.text());
+    });
     await mockApi(page, session);
     await page.goto(path);
     // A guard redirect would audit another page than the one listed
@@ -222,6 +226,7 @@ for (const { name, path, session, ready } of PAGES) {
     const slug = `${testInfo.project.name}-${path.replace(/\W+/g, '-')}`;
     await writeFile(`${REPORT_DIR}/${slug}.json`, JSON.stringify(report, null, 2));
 
+    expect(blocked).toEqual([]);
     expect(report.violations.map(({ id, targets }) => `${id}: ${targets.join(', ')}`)).toEqual([]);
   });
 }

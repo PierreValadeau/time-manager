@@ -14,6 +14,8 @@ services:
   db:
     <<: *hardening
     build: ./database
+    # Otherwise a duplicate email is written in the logs
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: timemanager

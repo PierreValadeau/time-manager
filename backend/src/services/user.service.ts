@@ -2,6 +2,7 @@ import { Prisma, type UserRole } from '@prisma/client';
 import AppError from '../errors/AppError';
 import { escapeLike } from '../lib/escapeLike';
 import { frontendUrl } from '../lib/config';
+import { safeError } from '../lib/logger';
 import prisma from '../lib/prisma';
 import { SETUP_TOKEN_TTL_MS, generateToken, hashToken } from '../lib/token';
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from '../schemas/user.schema';
@@ -104,7 +105,7 @@ export async function createUser(actor: Caller, input: CreateUserInput) {
     await sendSetupLink(user.email, `${baseUrl}/reset-password?token=${token}`);
   } catch (err) {
     // Never log the link: it carries the token
-    console.error(`[mail] Setup link not sent to user ${user.id}`, err);
+    console.error(`[mail] Setup link not sent to user ${user.id}`, safeError(err));
   }
 
   // A new user belongs to no team yet, so a manager only gets the reduced profile

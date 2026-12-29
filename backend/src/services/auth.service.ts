@@ -4,6 +4,7 @@ import AppError from '../errors/AppError';
 import { hashPassword, verifyPassword } from '../lib/password';
 import { signAccessToken } from '../lib/jwt';
 import { frontendUrl } from '../lib/config';
+import { safeError } from '../lib/logger';
 import { hashToken, generateToken, REFRESH_TOKEN_TTL_MS, RESET_TOKEN_TTL_MS } from '../lib/token';
 import { sendResetLink } from './mail.service';
 import { toFullUser, userSelect } from './user.service';
@@ -273,7 +274,7 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
         await sendResetLink(user.email, `${baseUrl}/reset-password?token=${token}`);
     } catch (err) {
         // Never log the link: it carries the token
-        console.error(`[mail] Reset link not sent to user ${user.id}`, err);
+        console.error(`[mail] Reset link not sent to user ${user.id}`, safeError(err));
     }
 }
 

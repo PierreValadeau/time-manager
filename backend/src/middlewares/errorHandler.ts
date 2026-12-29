@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler } from 'express';
 import AppError from '../errors/AppError';
+import { safeError } from '../lib/logger';
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   // Réponse déjà partiellement envoyée : on laisse Express couper la connexion
@@ -31,7 +32,7 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   }
 
   // Erreur imprévue : détail dans les logs serveur, rien de sensible au client
-  console.error(err);
+  console.error(safeError(err));
   res.status(500).json({
     error: { code: 'INTERNAL_ERROR', message: 'Erreur interne du serveur' },
   });

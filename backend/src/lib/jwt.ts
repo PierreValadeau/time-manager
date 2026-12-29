@@ -13,7 +13,7 @@ const ALGORITHM = 'HS256';
 const MIN_SECRET_LENGTH = 32;
 
 // Read at call time so a missing or weak secret fails loudly instead of signing weak tokens
-const getSecret = () => {
+export const getSecret = () => {
   const secret = process.env.JWT_SECRET;
   if (!secret || secret.length < MIN_SECRET_LENGTH) {
     throw new Error(`JWT_SECRET must be set and at least ${MIN_SECRET_LENGTH} characters long`);

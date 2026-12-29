@@ -76,7 +76,12 @@ export function frontendUrl(): string {
   if (!value || (protocol !== 'http:' && protocol !== 'https:')) {
     throw new Error('FRONTEND_URL must be an http or https URL, e.g. http://localhost:5173');
   }
-  return value.replace(/\/+$/, '');
+  const url = value.replace(/\/+$/, '');
+  // Catches DOMAIN=https://example.com, which gives https://https://example.com
+  if (process.env.NODE_ENV === 'production' && !/^https:\/\/[^/?#]+$/.test(url)) {
+    throw new Error('FRONTEND_URL must be an https origin without a path in production, e.g. https://example.com');
+  }
+  return url;
 }
 
 export type MailConfig = {

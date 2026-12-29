@@ -451,7 +451,7 @@ describe('forgotPassword', () => {
 
       await expect(forgotPassword(forgot)).resolves.toBeUndefined();
 
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('001'), expect.any(Error));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('001'), expect.any(String));
       // inspect, not JSON.stringify: an Error serializes to {} and would hide its message
       const logged = error.mock.calls.flat().map(arg => inspect(arg, { depth: null })).join('\n');
       expect(logged).toContain('smtp down');
