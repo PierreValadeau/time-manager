@@ -53,4 +53,10 @@ expect "API health" 200 "$(code "$api/health")"
 expect "login" 200 "$(code -X POST "$api/auth/login" -H 'content-type: application/json' \
   -d "{\"email\":\"$email\",\"password\":\"$password\"}")"
 
+echo "== Security headers and logs"
+expect "CSP on a page and on a 404" 2 \
+  "$(curl -sSI "$front/" "$front/assets/missing.js" | grep -ci '^content-security-policy:' || true)"
+curl -sS -o /dev/null "$front/reset-password?token=smoke-token"
+expect "reset token absent from the logs" 0 "$(docker compose logs | grep -c smoke-token || true)"
+
 echo "Production smoke test passed"

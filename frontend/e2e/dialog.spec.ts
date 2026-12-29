@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { widenTextSpacing } from './text-spacing.ts';
 
 // ConfirmDialog in a real browser: jsdom has no showModal(), no inert page and no Escape
 
@@ -128,10 +129,7 @@ for (const height of [640, 256]) {
     release();
     await button(page, 'Confirmer la suppression').click();
     await expect(dialog(page).getByRole('alert')).toHaveText('Suppression refusée');
-    // Values of WCAG 1.4.12
-    await page.addStyleTag({
-      content: '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
-    });
+    await widenTextSpacing(page);
     const box = await dialog(page).boundingBox();
     if (!box) throw new Error('The dialog is not displayed');
     expect(box.x).toBeGreaterThanOrEqual(0);

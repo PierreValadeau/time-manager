@@ -1,6 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import type { Role } from '../src/auth/auth-context.ts';
+import { widenTextSpacing } from './text-spacing.ts';
 
 // Keyboard journeys and announcements: what axe cannot check on a still page
 
@@ -171,10 +172,7 @@ test('fits in 320 px with a wider text spacing', async ({ page }) => {
   await mockApi(page, 'employee');
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Pointer mon arrivée' })).toBeVisible();
-  // Values of WCAG 1.4.12
-  await page.addStyleTag({
-    content: '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
-  });
+  await widenTextSpacing(page);
   // A string: the e2e tsconfig has no DOM types
   const overflow = await page.evaluate<number>(
     "document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth",
