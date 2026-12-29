@@ -162,6 +162,18 @@ describe('frontendUrl', () => {
     vi.stubEnv('FRONTEND_URL', value);
     expect(() => frontendUrl()).toThrow('FRONTEND_URL');
   });
+
+  it('accepts an https origin in production', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('FRONTEND_URL', 'https://front.test/');
+    expect(frontendUrl()).toBe('https://front.test');
+  });
+
+  it.each(['http://front.test', 'https://front.test/app', 'https://https://front.test'])('refuses %s in production', url => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('FRONTEND_URL', url);
+    expect(() => frontendUrl()).toThrow('https origin');
+  });
 });
 
 describe('mailConfig', () => {
