@@ -11,7 +11,7 @@ cp backend/.env.example backend/.env
 docker compose up --build
 ```
 
-In `backend/.env`, set `JWT_SECRET` to a random string of at least 32 characters (the API refuses to sign tokens without it):
+In `backend/.env`, set `JWT_SECRET` to a random string of at least 32 characters (the API does not start without it):
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
@@ -101,7 +101,7 @@ npm run test:coverage  # all tests + coverage report in backend/coverage
 
 The CI runs `npm run test:coverage` against a PostgreSQL service and fails below the thresholds set in `backend/vitest.config.mts`. The HTML report is uploaded as the `backend-coverage` artifact.
 
-Accessibility audit (axe in Chromium, WCAG 2.2 AA, desktop and mobile), also run by the CI on every PR:
+Accessibility audit (axe in Chromium, WCAG 2.2 AA, desktop and mobile), also run by the CI on every PR, against the production image and its security headers (`E2E_BASE_URL`):
 
 ```bash
 cd frontend && npx playwright install chromium   # once
