@@ -15,6 +15,9 @@ import userLeaveRoutes from './routes/userLeave.routes';
 
 const app = express();
 
+// One proxy in front (Nginx): req.ip is the address it adds, not one the client claims
+app.set('trust proxy', 1);
+
 app.use(helmet());
 app.use(express.json());
 // Fills req.cookies, where authenticate reads the access token

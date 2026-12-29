@@ -31,7 +31,8 @@ const buildApp = () => {
     next(new AppError(401, 'UNAUTHENTICATED', 'Session absente ou expirée'));
   });
 
-  app.post('/login', authLimiter, (_req, _res, next) => {
+  app.post('/login', authLimiter, (req, res, next) => {
+    if (req.header('x-correct')) return void res.sendStatus(200);
     next(new AppError(401, 'UNAUTHENTICATED', 'Email ou mot de passe incorrect')); 
   });
 
@@ -126,6 +127,13 @@ describe('apiLimiter', () => {
 });
 
 describe('authLimiter', () => {
+  it('does not count the successful logins: an office shares one IP', async () => {
+    for (let i = 0; i < 6; i++) {
+      const res = await fetch(`${baseUrl}/login`, { method: 'POST', headers: { 'x-correct': '1' } });
+      expect(res.status).toBe(200);
+    }
+  });
+
   it('answers 429 RATE_LIMITED on the 6th attempt, failed attempts inclued', async () => {
     //Section 3 of the contract: 5 attemps per 15 minutes
     for (let i = 0; i < 5; i++) {
