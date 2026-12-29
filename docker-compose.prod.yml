@@ -1,0 +1,106 @@
+name: time-manager-prod
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  db:
+    <<: *hardening
+    build: ./database
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: timemanager
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: timemanager
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:uid=999,gid=999,mode=0775
+    networks: [data]
+    healthcheck:
+      # -h: the temporary server of the first start only listens on the socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U timemanager -d timemanager"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    stop_grace_period: 1m
+    mem_limit: 1g
+    pids_limit: 200
+
+  migrate:
+    <<: *hardening
+    build:
+      context: ./backend
+      target: migrate
+    restart: "no"
+    environment: &database
+      DATABASE_URL: postgresql://timemanager:${POSTGRES_PASSWORD}@db:5432/timemanager
+    tmpfs: [/tmp]
+    networks: [data]
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+    pids_limit: 100
+
+  backend:
+    <<: *hardening
+    build:
+      context: ./backend
+      target: runtime
+    restart: unless-stopped
+    environment:
+      <<: *database
+      PORT: "3000"
+      FRONTEND_URL: https://${DOMAIN:?}
+      MICROSOFT_REDIRECT_URI: https://${DOMAIN}/api/v1/auth/microsoft/callback
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
+      JWT_SECRET: ${JWT_SECRET:?}
+      SMTP_HOST: ${SMTP_HOST:?}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:?}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+      MAIL_FROM: ${MAIL_FROM:?}
+    tmpfs: [/tmp]
+    # Docker bypasses the firewall: without 127.0.0.1, this port would be public
+    ports: ["127.0.0.1:3100:3000"]
+    networks: [data, api]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 512m
+    pids_limit: 200
+
+  frontend:
+    <<: *hardening
+    build: ./frontend
+    restart: unless-stopped
+    tmpfs:
+      - /run/nginx:mode=1777
+      - /var/lib/nginx/tmp:mode=1777
+    ports: ["127.0.0.1:8100:8080"]
+    networks: [web]
+    mem_limit: 128m
+    pids_limit: 100
+
+networks:
+  data:
+    internal: true
+  api:
+  web:
+
+volumes:
+  db_data:

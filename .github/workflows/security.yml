@@ -54,6 +54,9 @@ jobs:
           - app: frontend
             context: frontend
             target: runtime
+          - app: postgres
+            context: database
+            target: runtime
     steps:
       - uses: actions/checkout@v4
       # Trivy loads these files on its own, even without the trivyignores option
